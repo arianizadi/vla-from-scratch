@@ -30,12 +30,34 @@ from .rerender import PLAIN, Replayer, collection_rounds
 CAMERAS = ("front", "wrist")
 
 
+def _from_actions(replayer, info, paired, seeds, by_seed):
+    """--from_actions: each seed's source episode replayed from its recorded commands and its DART noise drawn again
+    (Replayer.trajectory; a collection made with --park_reset), the expert not run again."""
+    from .collect import ActionNoise
+
+    sigma, quiet = float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100
+    tail = int(info.get("tail_steps", 0))
+    for seed in seeds:
+        source = by_seed[seed][0]  # every copy of a seed holds the same states and commands
+        table = pq.read_table(Path(paired) / "data" / "chunk-000" / f"episode_{source['episode_index']:06d}.parquet",
+                              columns=["state", "action"])  # fmt: skip
+        states = np.array(table["state"].to_pylist(), dtype=np.float32)
+        actions = np.array(table["action"].to_pylist(), dtype=np.float32)
+        noise = ActionNoise(seed, sigma, quiet) if sigma > 0 else None
+        frames = replayer.trajectory(seed, states, actions, noise=noise, tail=tail)
+        yield seed, states, actions, frames
+
+
 def _job(args):
-    paired, out, info, worker, seeds, by_seed = args
+    paired, out, info, worker, seeds, by_seed, from_actions = args
     replayer = Replayer(info)
     lifters = {}
-    noise = (float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100)
-    run = replayer.collect_chunk(worker, seeds, int(info.get("tail_steps", 0)), int(info.get("hold_steps") or 0), noise)
+    if from_actions:
+        run = _from_actions(replayer, info, paired, seeds, by_seed)
+    else:
+        noise = (float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100)
+        tail, hold = int(info.get("tail_steps", 0)), int(info.get("hold_steps") or 0)
+        run = replayer.collect_chunk(worker, seeds, tail, hold, noise)
     done = []
     for seed, states, actions, frames in run:
         if seed not in by_seed:
@@ -70,26 +92,39 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--paired", required=True, help="a dataset rerender.py wrote (--include_source)")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--collect_workers", type=int, required=True, help="the --workers the collection was made with")
+    ap.add_argument("--collect_workers", type=int, default=None, help="the --workers the collection was made with")
+    ap.add_argument(
+        "--from_actions",
+        action="store_true",
+        help="replay each episode from its recorded commands (rerender.py --from_actions; a --park_reset collection) "
+        "instead of running the collection's expert again",
+    )
     ap.add_argument("--collect_seed", type=int, default=None)
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--check", type=int, default=0, help="only the first N chunks of seeds, written but not finished")
     args = ap.parse_args()
     paired, out = Path(args.paired), Path(args.out)
     info = json.loads((paired / "meta" / "info.json").read_text())
-    assert info.get("rerender", {}).get("source_included"), "a paired dataset with its source episodes (--include_source)"
     assert info.get("rerender", {}).get("image_size", 224) == 224
     episodes = [json.loads(line) for line in (paired / "meta" / "episodes.jsonl").read_text().splitlines()]
     by_seed = {}
     for e in episodes:
         by_seed.setdefault(e["seed"], []).append(e)
     sources = [e for e in episodes if e.get("look", "source") == "source"]
-    first = args.collect_seed if args.collect_seed is not None else int(info.get("seed") or 0)
-    chunks = collection_rounds(sources, info, args.collect_workers, first)
+    if args.from_actions:
+        assert info.get("park_reset") and not info.get("hold_steps"), "--from_actions needs a --park_reset collection"
+        seeds = sorted(e["seed"] for e in sources)
+        chunks = [(None, seeds[i :: args.workers * 4]) for i in range(min(len(seeds), args.workers * 4))]
+    else:
+        assert sources, "re-running the collection needs the source episodes (--include_source), or --from_actions"
+        if args.collect_workers is None:
+            ap.error("--collect_workers is required (or --from_actions)")
+        first = args.collect_seed if args.collect_seed is not None else int(info.get("seed") or 0)
+        chunks = collection_rounds(sources, info, args.collect_workers, first)
     (out / "data" / "chunk-000").mkdir(parents=True, exist_ok=True)
     (out / "meta").mkdir(exist_ok=True)
     t0, written = time.time(), []
-    jobs = [(str(paired), str(out), info, w, seeds, by_seed) for w, seeds in chunks]
+    jobs = [(str(paired), str(out), info, w, seeds, by_seed, args.from_actions) for w, seeds in chunks]
     if args.check:
         jobs = jobs[: args.check]
     with mp.get_context("spawn").Pool(args.workers) as pool:
