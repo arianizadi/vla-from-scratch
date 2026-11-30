@@ -592,9 +592,11 @@ def build_model(
     )
     if plant:
         table.conaffinity = 3  # fallen leaves (contype 2) rest on it
-    wb.add_camera(
-        name="front", pos=list(FRONT_CAMERA_POS), quat=_look_at_quat(FRONT_CAMERA_POS, FRONT_CAMERA_AIM), fovy=45
-    )
+    if ARM_KIND != "panda" and not plant and not aim:  # (patched: the pick camera of rig.py at e4faacf+)
+        cam_pos, cam_aim, cam_fovy = np.array((0.80, -0.38, 0.48)), np.array((0.40, 0.0, 0.0)), 42.0
+    else:
+        cam_pos, cam_aim, cam_fovy = FRONT_CAMERA_POS, FRONT_CAMERA_AIM, 45.0
+    wb.add_camera(name="front", pos=list(cam_pos), quat=_look_at_quat(cam_pos, cam_aim), fovy=cam_fovy)
 
     for i in range(MAX_LEAVES):  # moved into place at reset by tasks that use them, parked out of view otherwise
         leaf = wb.add_body(name=f"leaf{i}", mocap=True, pos=[2.0 + 0.3 * i, -2.0, -0.7])
