@@ -219,6 +219,11 @@ The policy is to run on a real Annin AR4 MK3 with its two-jaw servo gripper. The
 - [ ] The recipe re-measured on the AR4: pick-ups first (running), then `prune` with DART data from the start.
 - [ ] Before the real arm: the real cameras' poses in the model (the simulated front camera's pose is a guess), the
       real gripper's speed and pad length, and the gap between rendered and real images.
+- [ ] Candidate, after the pick-camera runs: a policy works only from starts near its data's (from the real home
+      pose the smoke policy closed 339 mm off). Boundary-Aware Policy Learning (arXiv 2611.32238) trains on contact
+      segments from widely varied starts, then on its own successful rollouts. Cheap test: fine-tune on contact
+      segments started from varied poses (home and the ready pose among them) and report success against the start
+      pose's distance from the data's start distribution.
 
 ## Framework fixes ledger
 

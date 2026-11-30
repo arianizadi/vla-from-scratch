@@ -521,6 +521,15 @@ Each line is something we tried, with its number, so that nobody repeats it with
 | Memory rules "sticky", "last", "angles" | 258, 241, 237 against 260 of 300 | [V3-6] |
 | Temperature calibration of the eyes | 257 and 265 against 260 and 275 of 300 | [V3-7] |
 | v2's eyes retrained on the fast level's frames | 589 and 621 against 604 and 628 of 800 (v3's rollout eyes, by contrast, helped) | [V2] |
+| AR4: the Euler integrator with the arm's stiff servos | joints chatter, 11 mm sag; `implicitfast` instead | [AR4] |
+| AR4: lifting at 16 cm/s | objects slip out of the jaws under `implicitfast`; 6 cm/s | [AR4] |
+| AR4: the scene scaled to 0.7-0.9 for the smaller arm | no collision-free way in; scale 1.0, moved 10 cm toward the arm | [AR4] |
+| AR4: jaw pads over the fingertip's last 6 mm (as the calibrated model drew them) | expert `pick_target` 185 against 190 of 200 on full-face 21 mm pads; new data on 21 mm | [AR4] |
+| AR4: starting episodes at the real home pose (arm to the side) | 0 of 50, closing 339 mm from the object; start in front, as the data does | [AR4] |
+| AR4: pick from the plant's front camera (20 mm objects 4-6 px wide) | best 12 of 50 at 2.5M; closes on the right object a median 45 mm off (depth slope 0.35, R² 0.39) | [AR4] |
+| AR4: per-joint std normalisation with no floor | joint 4 std 0.002 rad in pick data, its rare moves 45 std out; floor 0.05 (`epsilon`) | [AR4] |
+| Rendering on a GPU with a hardware fault (needs a reset) | re-render stalled at 246 of 256 jobs, workers spinning; `rerender.py --resume` on another GPU | [AR4] |
+| Evaluating a pick-camera run from a code copy older than the camera | would draw the old camera; caught before the first checkpoint: evaluate from the code the data was drawn with | [AR4] |
 
 ## 6. Open problems, with current numbers
 

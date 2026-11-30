@@ -2822,6 +2822,20 @@ starts from a random pose in front (`--random_start`), as the demonstrations do.
 handed the arm at such a pose, not at home (or the data must include starts from home).
 
 
+**Operations, 2026-11-30.** One GPU of machine B developed a hardware fault ("requires reset", not fixable without
+admin rights): the clean `prune` re-render rendering on it stopped at 246 of 256 jobs with its workers spinning and
+nothing written for 8 minutes. It was stopped and resumed on another GPU from the 3964 copies already written
+(`rerender.py --resume`: a written copy is kept, its look and scenario drawn again and checked clear of the trajectory
+without rendering; 48 of 192 remaining jobs in 4.5 minutes). The faulty GPU is out of every launcher. A second near
+miss: the pick-camera runs' evaluators were started from the code copy at `c2446bb`, before the pick camera, so they
+would have scored the policies on the old far camera; they were restarted from a copy at `8607a76` before the first
+checkpoint (the far-camera baselines keep evaluating from `c2446bb`, the camera they were trained on). Two pick-camera
+runs without DART data (DINOv2 and DINOv3, seed 42, 5M) were started beside the three DART ones as the DART ablation.
+Cleanup: the checkpoints of the seven far-camera pick runs stopped at 06:00 UTC (none cited here) were deleted, 9.0 GB;
+their configurations, logs and evaluation results are kept. Films for the user (not in the repo, they show the private
+model): `vla-ar4-02-pick-far-camera-diagnosis.mp4`, the first 8 episodes of the diagnostic re-run of the best
+far-camera checkpoint (DINOv3 seed 44, checkpoint 5: 12/50 in its evaluation, 1/8 here), unpicked.
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |
