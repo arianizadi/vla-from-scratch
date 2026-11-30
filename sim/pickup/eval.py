@@ -356,7 +356,7 @@ def _approach_summary(episodes, plant):
         dict(
             targets=2 if plant else 1,
             grips=e.get("grip_errors", []) if plant else [],
-            closes=e.get("closes", []),
+            closes=e.get("approach_closes", []),
             success=e["success"],
         )
         for e in episodes
@@ -1192,7 +1192,7 @@ def main():
                 # v3: where the jaws were at each cut; --swap_target: the shoot the situation meant before the swap
                 **(dict(cut_places=cut_places) if v3 else {}),
                 **(dict(grip_errors=grip_errors) if env.plant_task else {}),
-                closes=list(env.closes),  # how the hand came at what it closed on (env.approach), every close
+                approach_closes=list(env.closes),  # how the hand came at what it closed on (env.approach), each close
                 **(dict(swapped_from=swapped_from) if swapped_from is not None else {}),
                 # architecture v2: what the slow level decided, and how its memory compared with the simulator
                 **(dict(v2=slow.record(info)) if slow is not None else {}),
