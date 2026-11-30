@@ -465,7 +465,8 @@ def main():
         total_s=time.time() - t0,
         peak_gb=round(torch.cuda.max_memory_allocated() / 1e9, 1),
     )
-    (out / "timing.json").write_text(json.dumps(summary))
+    if times:  # a resumed run with nothing left to draw keeps the timing of the run that drew the images
+        (out / "timing.json").write_text(json.dumps(summary))
     print(f"[repaint] done: {summary}")
 
 

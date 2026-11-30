@@ -2913,6 +2913,13 @@ both cameras; medians; CLIP photo probability of the simulator's own frames: 0.0
 |---|---|---|---|---|---|---|---|
 | lock 0.9 | 40 | 30% / 85% | 0.0 (0.0) | 0.70 / 0.59 | 25% | 0.99 / 1.00 | 55 |
 | lock 0.9, the bench's outline to 0.97 | 24 | 83% / 92% | 0.0 (0.0) | 0.94 / 0.10 | 17% | 0.12 / 0.51 | 43 |
+| Qwen-Image-Edit-2511 at 512 px, 20 steps, lock 0.9 (CPU offload) | 16 | 0% / 12% | 4.1 (4.9) front, 3.3 (4.1) wrist | 0.36 / 2.1 | 12% | 0.89 / 0.78 | 111 |
+
+Qwen at 512 px does not hold the geometry: the tool's outline moves 3 to 5 px and in some frames the arm's pose
+changes. At 512 px a latent token covers 32 x 32 pixels of the 1024 render, the lock holds a coarser outline, and the
+reference Qwen encodes at 1024 is resampled onto that grid; Qwen at 1024 px (about 6 minutes an image on the shared
+GPU) is the next test. Of the two generators only FLUX.2-klein held the arm to the pixel, and its licence keeps it
+out of training data.
 
 The tool never moved (0.0 px in every image of both settings): the lock holds the arm and the gripper exactly. The
 target moves little; the front camera's failures are the target's IoU (an object about 10 pixels wide at 224 whose
@@ -2960,8 +2967,18 @@ consistent room at any pose, and drawing a frame into it costs milliseconds inst
 Films for the user: `vla-ar4-06-env-v1-room00.mp4` and `.png` (fly-through of the splat along the three paths, then
 recorded frames: sim | composite, front and wrist).
 
-**Status.** The sweep goes on (Qwen with the lock, the bench at 0.985, lock 0.8, and from noise: the render, its
-depth, depth with segmentation, its blur, render with depth). Cosmos3-Nano-Sim-Transfer did not start: its layer
+**Phase A, as it stands.** A repaint can keep the simulator's geometry to the pixel (FLUX.2-klein with the region
+lock: the tool 0.0 px in all 64 images, the target 0.1 to 0.6 px, 57% of images accepted, 88% with the bench's
+outline held as well, at a large cost in realism), but no generator measured here does it at a cost a training set
+can bear: 43 to 111 s an image on a GPU shared with a training run (40 GB of an L40S free), so the 350,000 images of
+the pick data's two cameras would take 4,000 to 11,000 GPU-hours. The repaints serve as the cross-generator held-out
+test (FLUX.2-klein, bank B rooms), not as training data. Training data come from the generated rooms (a room is made
+once in about 40 minutes and a frame drawn into it in under half a second, live in closed loop through the `room`
+scenario). Not measured yet: Qwen at 1024 px; Cosmos3-Nano-Sim-Transfer (needs a GPU of its own); flicker (the clips
+are drawn, not yet repainted).
+
+**Status.** The sweep goes on (the bench at 0.985, lock 0.8, and from noise: the render, its depth, depth with
+segmentation, its blur, render with depth). Cosmos3-Nano-Sim-Transfer did not start: its layer
 streaming refuses a causal model ("CPU offload requires non-causal two_way attention"), and in full it needs about 37 GB,
 more than the shared GPU has free; it waits for a GPU of its own. At 40 to 90 s per image on one shared GPU, repainting
 a training set frame by frame (2000 episodes, about 350,000 images of both cameras) would take thousands of GPU-hours:
