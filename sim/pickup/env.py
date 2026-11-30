@@ -42,6 +42,7 @@ import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
 from . import phrasings, reasoning  # noqa: E402
+from . import rig  # noqa: E402
 from . import robot as robot_lib  # noqa: E402
 from .robot import ARM_KIND, PANDA_XML  # noqa: E402, F401
 
@@ -55,7 +56,7 @@ SCALE = float(os.environ.get("PICKUP_SCENE_SCALE") or 1.0)
 OBJECT_SCALE = 1.0 if ARM_KIND == "panda" else 0.45
 # The work area moved toward the robot (metres along x) after scaling: the AR4 reaches less far than the Panda (the
 # plant's stand 45 cm out instead of 55). PICKUP_SCENE_SHIFT overrides it.
-SHIFT = float(os.environ.get("PICKUP_SCENE_SHIFT") or (0.0 if ARM_KIND == "panda" else -0.10))
+SHIFT = float(os.environ.get("PICKUP_SCENE_SHIFT") or (0.0 if ARM_KIND == "panda" else rig.WORKSPACE_SHIFT))
 # Episode limits against the Panda's: the AR4 moves its joints at most 1.2 rad/s (arm.AR4Arm.JOINT_SPEED) and turns the
 # plant a little more often to find a way in (expert.TURN_TRIES), so its episodes get half as long again
 EPISODE_SCALE = 1.0 if ARM_KIND == "panda" else 1.5
@@ -263,8 +264,11 @@ for _drill in ("box", "shelf", "gap", "wall", "hot", "turn", "mix", "each"):
 MAX_LEAVES = 4
 LEAF_HALF = _s(0.035, 0.0015, 0.065)  # metres: a plate 7 cm wide and 13 cm tall (Panda scale)
 LEAF_RGBA = (0.22, 0.52, 0.16, 1)
-FRONT_CAMERA_POS = np.array(_s(1.15, -0.55, 0.62)) + [SHIFT, 0, 0]
-FRONT_CAMERA_AIM = np.array(_s(0.42, 0.0, 0.10)) + [SHIFT, 0, 0]
+if ARM_KIND == "panda":
+    FRONT_CAMERA_POS, FRONT_CAMERA_AIM, FRONT_CAMERA_FOVY = np.array(_s(1.15, -0.55, 0.62)), np.array(_s(0.42, 0.0, 0.10)), 45.0
+else:  # the AR4 rig's guesses (rig.py)
+    FRONT_CAMERA_POS, FRONT_CAMERA_AIM = np.array(rig.FRONT_CAMERA_POS), np.array(rig.FRONT_CAMERA_AIM)
+    FRONT_CAMERA_FOVY = rig.FRONT_CAMERA_FOVY
 FRONT_CAMERA_XY = FRONT_CAMERA_POS[:2]
 
 HOME_Q = robot_lib.home_pose()  # the arm's home joints, from the model (robot.py)
@@ -607,7 +611,7 @@ def build_model(
     if plant:
         table.conaffinity = 3  # fallen leaves (contype 2) rest on it
     wb.add_camera(
-        name="front", pos=list(FRONT_CAMERA_POS), quat=_look_at_quat(FRONT_CAMERA_POS, FRONT_CAMERA_AIM), fovy=45
+        name="front", pos=list(FRONT_CAMERA_POS), quat=_look_at_quat(FRONT_CAMERA_POS, FRONT_CAMERA_AIM), fovy=FRONT_CAMERA_FOVY
     )
 
     for i in range(MAX_LEAVES):  # moved into place at reset by tasks that use them, parked out of view otherwise

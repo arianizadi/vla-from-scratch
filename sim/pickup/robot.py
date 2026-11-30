@@ -46,7 +46,7 @@ AR4_JOINTS = tuple(f"joint_{i}" for i in range(1, 7))
 AR4_PADS = ("left_jaw_pad", "right_jaw_pad")
 AR4_JAWS = ("left_jaw", "right_jaw")
 NOSLIP_ITERATIONS = 4
-GRIPPER_CLOSE_S = 0.4  # seconds the AR4's servo gripper takes from fully open to shut (assumed, not measured)
+from .rig import GRIPPER_CLOSE_S  # noqa: E402  (seconds from open to shut: assumed, rig.py)
 
 
 def _rotz(a):

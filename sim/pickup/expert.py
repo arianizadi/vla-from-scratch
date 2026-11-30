@@ -1024,3 +1024,25 @@ def clear_start(env: PickupEnv, expert: ScriptedExpert, seed: int, clearance: fl
         if clear_of_plant(env, expert.ik_data.site_xpos[env.tcp_id], clearance):
             return env.set_arm(q), yaw
     return env.set_arm(env.data.qpos[: env.nj].copy()), 0.0
+
+
+def ready_start(env: PickupEnv, expert: ScriptedExpert, max_steps: int = 300):
+    """Deployment's start (rig.READY): from the home pose the episode began at, a scripted move in joint space (every
+    joint together, at most rig.READY_JOINT_SPEED) to the ready pose in front, the home posture turned on joint 1 toward
+    the work area (arm.Arm.q_front), the jaws open; the policy is handed the arm there. The move's steps do not count
+    against the episode. Returns (observation, yaw offset 0)."""
+    from .arm import joint_step
+    from .env import CONTROL_HZ
+    from .rig import READY_JOINT_SPEED
+
+    goal = expert.arm.q_front.copy()
+    q = env.data.qpos[: env.nj].copy()
+    obs = None
+    for _ in range(max_steps):
+        q, arrived = joint_step(q, goal, READY_JOINT_SPEED / CONTROL_HZ)
+        obs, _, _ = env.step(np.append(q, 1.0))
+        if arrived and np.max(np.abs(env.data.qpos[: env.nj] - goal)) < 0.01:
+            break
+    env.steps = 0
+    env.closes = []
+    return (obs if obs is not None else env.get_obs()), 0.0

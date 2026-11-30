@@ -543,6 +543,12 @@ def main():
         "no other. Tells a fast level that follows its sub-goal from one that goes for the shoot with the look",
     )
     ap.add_argument(
+        "--ready_start",
+        action="store_true",
+        help="start every episode as deployment would (rig.READY): from the home pose, a scripted move to the ready pose "
+        "in front, then the policy",
+    )
+    ap.add_argument(
         "--clear_start",
         action="store_true",
         help="start every episode from a pose drawn as --random_start draws it, kept clear of the plant "
@@ -857,8 +863,8 @@ def main():
 
         pilot = ScriptedExpert(env, seed=0)
     starter = None
-    if args.random_start or args.clear_start:
-        from .expert import CLEARANCE, ScriptedExpert, clear_start, random_start
+    if args.random_start or args.clear_start or args.ready_start:
+        from .expert import CLEARANCE, ScriptedExpert, clear_start, random_start, ready_start
 
         starter = ScriptedExpert(env, seed=0)  # for its inverse kinematics only
         clearance = CLEARANCE if args.clearance is None else args.clearance
@@ -909,7 +915,9 @@ def main():
     for ep in range(args.episodes):
         seed = args.seed_start + ep
         obs, start_yaw = env.reset(seed=seed), 0.0
-        if starter is not None and args.clear_start:
+        if starter is not None and args.ready_start:
+            obs, start_yaw = ready_start(env, starter)
+        elif starter is not None and args.clear_start:
             obs, start_yaw = clear_start(env, starter, seed, clearance)
         elif starter is not None:
             obs, start_yaw = random_start(env, starter, seed)
@@ -1273,6 +1281,7 @@ def main():
         flow_steps=args.flow_steps,
         noise=args.noise,
         random_start=args.random_start,
+        ready_start=args.ready_start,
         **(dict(clear_start=dict(clearance=clearance)) if args.clear_start else {}),
         **(dict(home_move=args.home_move) if v3 else {}),
         interventions=dict(
