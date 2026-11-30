@@ -32,6 +32,7 @@ that reads finer detail (--copies 1 --looks plain --image_size 448).
 """
 
 import argparse
+import os
 import json
 import multiprocessing as mp
 import time
@@ -220,7 +221,7 @@ class Replayer:
                 return True
         return False
 
-    def render(self, seed, scenario_seed, spec, frames):
+    def render(self, seed, scenario_seed, spec, frames, draw=True):
         """The frames in one look, or None if the look's objects are in the way of the trajectory."""
         look = self.look_env(spec)
         look.reset(seed=seed, scenario_seed=scenario_seed)
@@ -230,6 +231,8 @@ class Replayer:
                 self.draw(look, frame)
                 if self.touched(look):
                     return None, variation
+        if not draw:  # (--resume: the copy is already written)
+            return {}, variation
         images = {c: [] for c in CAMERAS}
         for frame in frames:
             self.draw(look, frame)
@@ -273,6 +276,18 @@ def recorded_columns(path):
     return pq.read_table(path, columns=[n for n in names if n not in skip])
 
 
+# --resume (RERENDER_RESUME=1, inherited by the workers): a copy a stopped run already wrote to tmp/ is kept; its look
+# and scenario are drawn again (and checked clear of the trajectory) without rendering
+RESUME = os.environ.get("RERENDER_RESUME") == "1"
+
+
+def _complete(path):
+    try:
+        return path.exists() and pq.read_metadata(path).num_rows > 0
+    except Exception:  # cut short when the run was stopped: drawn again
+        return False
+
+
 LOOK_ORDER: dict[int, int] = {}  # --look_order_from: seed -> the episode index whose looks a seed's copies take
 
 
@@ -281,29 +296,31 @@ def _render_copies(index, entry, seed, frames, table, out, copies, looks):
     turn = LOOK_ORDER.get(seed, index)  # the place in the rotation of looks (the episode's own index by default)
     for k in range(copies):
         images = None
+        path = Path(out) / "tmp" / f"src{index:06d}_copy{k}.parquet"
+        done = RESUME and _complete(path)
         for shift in range(len(looks)):
             spec = looks[(turn + k + shift) % len(looks)]
             for attempt in range(RETRIES):
                 scenario_seed = 10_000_000 + 1_000 * seed + 100 * k + attempt
-                images, variation = _REPLAYER.render(seed, scenario_seed, spec, frames)
+                images, variation = _REPLAYER.render(seed, scenario_seed, spec, frames, draw=not done)
                 if images is not None:
                     break
             if images is not None:
                 break
         if images is None:
             raise RuntimeError(f"seed {seed}: no look could be drawn clear of the trajectory")
-        path = Path(out) / "tmp" / f"src{index:06d}_copy{k}.parquet"
-        pq.write_table(
-            pa.table(
-                {
-                    **{c: pa.array([{"bytes": b, "path": None} for b in images[c]]) for c in CAMERAS},
-                    # the recorded columns themselves, bit-identical: state, action, and a reasoning task's notes or a
-                    # situation's sub-goals
-                    **{name: table[name] for name in table.column_names},
-                }
-            ),
-            path,
-        )
+        if not done:
+            pq.write_table(
+                pa.table(
+                    {
+                        **{c: pa.array([{"bytes": b, "path": None} for b in images[c]]) for c in CAMERAS},
+                        # the recorded columns themselves, bit-identical: state, action, and a reasoning task's notes
+                        # or a situation's sub-goals
+                        **{name: table[name] for name in table.column_names},
+                    }
+                ),
+                path,
+            )
         results.append(
             dict(
                 seed=seed,
@@ -434,7 +451,14 @@ def main():
         "--swap_positions): each seed's copies take the looks, and the scenario seeds, that seed's copies took "
         "there, so that a demonstration and its counterpart are drawn in the same look",
     )
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="keep the copies a stopped run already wrote to OUT/tmp (drawing again only what is missing)",
+    )
     args = ap.parse_args()
+    if args.resume:
+        os.environ["RERENDER_RESUME"] = "1"  # read by the workers (spawned) when they import this module
     if args.include_source and args.image_size != 224:
         ap.error("--include_source keeps the source's 224-pixel images: it cannot be mixed with another --image_size")
 
