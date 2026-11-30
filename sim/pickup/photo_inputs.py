@@ -178,6 +178,13 @@ def main():
     ap.add_argument("--per_episode", type=int, default=4)
     ap.add_argument("--clips", type=int, default=4, help="episodes for the `clips` set (consecutive frames)")
     ap.add_argument("--clip_len", type=int, default=24)
+    ap.add_argument(
+        "--pairs",
+        type=int,
+        default=0,
+        help="instead: one (t - 20, t) pair from each of the first N episodes (the 1 s policy's two frames), for an "
+        "open-loop test on repainted frames",
+    )
     ap.add_argument("--sizes", type=int, nargs="+", default=[224, 448, 1024])
     ap.add_argument("--workers", type=int, default=16)
     args = ap.parse_args()
@@ -197,6 +204,13 @@ def main():
         start = max(0, int(0.6 * n) - args.clip_len // 2)
         picks = [(f"clips/ep{e['episode_index']:04d}/t{t:03d}", t) for t in range(start, min(n, start + args.clip_len))]
         jobs.append((e["episode_index"], e["seed"], picks))
+    if args.pairs:  # the 1 s policy's input: the frame at t and the one 20 steps before, at a time drawn per episode
+        jobs = []
+        rng = np.random.default_rng(0)
+        for e in entries[: args.pairs]:
+            t = int(rng.integers(20, e["length"] - 15))
+            name = f"pairs/ep{e['episode_index']:04d}_t{t:03d}"
+            jobs.append((e["episode_index"], e["seed"], [(f"{name}/now", t), (f"{name}/prev", t - 20)]))
     work = [(str(src), str(out), info, jobs[i :: args.workers], args.sizes) for i in range(min(args.workers, len(jobs)))]
     metas = []
     with mp.get_context("spawn").Pool(len(work)) as pool:
