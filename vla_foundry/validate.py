@@ -12,6 +12,8 @@ from vla_foundry.models.registry import create_batch_handler
 from vla_foundry.params.train_experiment_params import TrainExperimentParams
 from vla_foundry.precision import get_autocast
 
+VAL_NOISE_SEED = 20261130  # fixed: every checkpoint is validated with the same noise draws
+
 
 def validate_one_checkpoint(
     model: nn.Module,
@@ -44,6 +46,12 @@ def validate_one_checkpoint(
     # Check if model was previously training, then switch to eval model.
     model_was_training = model.training
     model.eval()
+
+    # The same noise and timesteps at every checkpoint, so that validation losses compare across checkpoints (a flow
+    # or diffusion loss draws both per sample); the training's random state is put back afterwards.
+    rng_cpu = torch.get_rng_state()
+    rng_cuda = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    torch.manual_seed(VAL_NOISE_SEED + cfg.distributed.rank)
 
     total_val_loss = torch.zeros(1, device=device)
     total_samples = 0
@@ -107,5 +115,8 @@ def validate_one_checkpoint(
 
     if model_was_training:
         model.train()
+    torch.set_rng_state(rng_cpu)
+    if rng_cuda is not None:
+        torch.cuda.set_rng_state_all(rng_cuda)
 
     return avg_loss
