@@ -66,6 +66,8 @@ def main():
             str(args.samples),
         ],
     )
+    # one modality per held-out dataset: the dataloader pairs them by position (the run may have had fewer datasets)
+    cfg.data.dataset_modality = [(cfg.data.dataset_modality or ["robotics"])[0]] * len(names)
     device = cfg.distributed.device
     model = create_model(cfg.model)
     if getattr(model, "fk", None) is not None:  # rope4d, as main.py

@@ -289,7 +289,12 @@ def main():
             num_workers_per_gpu=cfg.data.num_workers,
             world_size=cfg.distributed.world_size,
         )
+        # one modality per validation dataset (the dataloader pairs them with the datasets by position, and the
+        # validation sets need not be as many as the training ones)
+        train_modality = cfg.data.dataset_modality
+        cfg.data.dataset_modality = [(train_modality or ["robotics"])[0]] * len(cfg.data.val_dataset_manifest)
         val_dataloader = get_wds_dataloader(val_datastrings, val_num_samples_per_dataset, 0, cfg)
+        cfg.data.dataset_modality = train_modality
 
     # Main training loop
     while not done_training:
