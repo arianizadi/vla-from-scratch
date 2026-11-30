@@ -28,7 +28,9 @@ for room in "$@"; do
     --mapanything "$MAPANYTHING" 2>&1 | grep "\[splat\]\|Error" || true
   nice -n 10 "$PHOTO3D_PY" sim/pickup/photo_splat.py register --room "$PHOTO_ROOMS/$room" \
     --seed "$SEEDS/$room/front_1024.png" 2>&1 | grep "\[splat\]\|Error" || true
-  nice -n 10 "$PHOTO3D_PY" sim/pickup/photo_splat.py composite --room "$PHOTO_ROOMS/$room" --inputs "$PHOTO_INPUTS" \
-    --out "$PHOTO_OUT/composite_$room" 2>&1 | grep "\[splat\]\|Error" || true
+  # the gallery's composites are CPU work (0.4 s a frame): in the background, the next room's seed and videos on the GPU
+  (nice -n 10 "$PHOTO3D_PY" sim/pickup/photo_splat.py composite --room "$PHOTO_ROOMS/$room" --inputs "$PHOTO_INPUTS" \
+    --out "$PHOTO_OUT/composite_$room" 2>&1 | grep "\[splat\]\|Error" || true) &
 done
+wait
 echo "[rooms] $(date -u '+%F %T') done"
