@@ -3001,6 +3001,27 @@ Films for the user: `vla-ar4-06-env-v1-room00.mp4`, `vla-ar4-07-env-v2-room00.mp
 (fly-through of the splat along the three paths, recorded frames sim | composite, front and wrist, and for v2 four
 clips of consecutive frames).
 
+**Cosmos3-Nano-Sim-Transfer** (NVIDIA's cosmos-framework, eager, 4 steps, full history, guardrails off; a GPU of its
+own: its layer streaming refuses the causal model). The 4 clips of photo_inputs.py, both cameras, as 21-frame videos
+at 640 x 640 and 20 fps, one control per video, prompt bank A in words. 65 to 101 s per video with the model loaded
+each time (about 35 s of it the load: the command takes several requests at once), 36 GB at peak. 84 frames per
+control and camera:
+
+| Control | accepted (front / wrist) | tool outline shift, px (p90) | target IoU / shift, px, front | CLIP photo probability (front / wrist) | flicker on still pixels, grey levels (front / wrist) |
+|---|---|---|---|---|---|
+| depth | 11% / 42% | 0.0 (0.0) | 0.66 / 1.0 | 0.68 / 0.35 | 0.7 to 0.8 / 2.1 to 4.5 |
+| edge | 29% / 77% | 0.0 (0.0) | 0.69 / 0.5 | 0.86 / 0.64 | 0.8 to 1.5 / 3.0 to 4.8 |
+| segmentation | 24% / 39% | 0.0 (0.5) | 0.58 / 0.9 | 0.94 / 0.67 | 0.7 to 0.8 / 2.2 to 6.0 |
+| blur | 20% / 85% | 0.0 (0.35) | 0.61 / 0.8 | 0.04 / 0.00 | 0.4 to 0.5 / 0.7 to 0.8 |
+
+The video model holds the arm as well as the region lock does and flickers less than a grey level on the front
+camera's still pixels, at about 1.7 s a frame (30 times cheaper than an image repaint here). But **the depth, edge and
+segmentation controls carry no colour, and it repaints the objects in colours of its own** (the green can black or
+white, the red cube cyan or green, in the gallery): a policy told "pick up the green can" would be trained on a black
+one. The blur control keeps the colours and keeps the simulator's look with them (CLIP photo probability 0.04). The
+check measured the target's place, not its colour; it now also measures the target's colour shift (CIELAB distance of
+its median colour, `target_colour_de`). Film: `vla-ar4-08-cosmos3-sim-transfer-controls.mp4`.
+
 **Training sets in the rooms** (`photo_room_data.py`): the pick sets replayed from their recorded commands (states
 checked every frame) and every copy drawn in a room, rerender.py's layout. The replay must run with the numerical
 libraries the data was drawn with: in the 3D environment (numpy 2.5.5, scipy 1.18.1) the random start's inverse

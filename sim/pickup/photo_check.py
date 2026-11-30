@@ -168,6 +168,7 @@ def check_frame(ck, frame_dir, rep_dir, cam, gen_size=1024):
             res["grip_to_target_err_px224"] = float(np.linalg.norm(v_rep - v_sim))
         if t:
             res["lookalikes"] = lookalikes(np.asarray(rep_img), on_rep[parts.index("target")], seg)
+            res["target_colour_de"] = colour_shift(np.asarray(sim_img), np.asarray(rep_img), truth["target"])
     # the outlines' shift by gradient correlation (at 448), for the tool (SAM's extent on the arm is ambiguous)
     sim448, rep448 = np.asarray(sim_img.resize((448, 448))), np.asarray(rep_img.resize((448, 448)))
     for p in ("tool", "target"):
@@ -229,6 +230,28 @@ def edge_shift(sim, rep, region, reach=8):
             if c > best:
                 best, arg = c, (dx, dy)
     return list(arg), best
+
+
+def colour_shift(sim, rep, mask):
+    """How far the target's colour moved: CIELAB distance between its median colour in the render and in the repaint,
+    over the simulator's mask shrunk by a few pixels (edges blend into the bench). The instruction names the colour
+    ("the blue hex nut"); a depth-controlled video model drew it cyan."""
+    import cv2
+
+    k = max(3, int(0.006 * mask.shape[0]))
+    core = cv2.erode(mask.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    if core.sum() < 8:
+        core = mask
+    if core.sum() < 4:
+        return float("nan")
+
+    def lab(img):
+        x = cv2.cvtColor(np.ascontiguousarray(img), cv2.COLOR_RGB2LAB).astype(np.float32)
+        x[..., 0] *= 100 / 255
+        x[..., 1:] -= 128
+        return np.median(x[core], axis=0)
+
+    return float(np.linalg.norm(lab(sim) - lab(rep)))
 
 
 def lookalikes(rep, target, seg, delta_e=12.0, sizes=(0.3, 4.0)):
@@ -355,7 +378,8 @@ def summarize(rows):
                 for k in ("iou448", "iou224", "iou448_truth", "iou448_sam_on_sim", "shift_px224"):
                     d[f"{p}_{k}_median"] = float(np.median([x[k] for x in pr]))
         d["lookalikes_any"] = float(np.mean([r.get("lookalikes", 0) > 0 for r in rr]))
-        for k in ("edge_shift_px224_tool", "edge_shift_px224_target", "edge_corr_tool", "edge_corr_target"):
+        for k in ("edge_shift_px224_tool", "edge_shift_px224_target", "edge_corr_tool", "edge_corr_target",
+                  "target_colour_de"):
             v = [r[k] for r in rr if k in r]
             if v:
                 d[f"{k}_median"] = float(np.median(v))
