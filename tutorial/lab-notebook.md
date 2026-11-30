@@ -2759,6 +2759,22 @@ top-down in 39 and tilted in 2, the wrist on one branch in 40, the roll spread o
 reach for a broad pick on the table is narrower than the planner's candidates suggest.
 
 
+**The first pick runs, diagnosed.** At 2.5M of 5M samples the pick_target runs solved 0 to 3 of 50, the best
+(DINOv3, seed 44) 12 of 50 (random starts, final checkpoint so far, averaged weights); the failures run out of time.
+The best checkpoint's closes: the jaws shut in every episode, on the named object in 90%, but a median 45 mm from it
+(within 10 mm in 8%), retrying in 86%; where it closes follows the object across the table (slope 0.89, R2 0.81) and
+hardly in depth (0.35, 0.39). Videos of 8 episodes: the hand goes to the right object and closes beside it. Checked and
+not the cause: the gripper's direction (1 = open in the data and as served), the start (random starts in front, drawn
+as the data's), the pad model (the evaluators load the 6 mm model the data was made with), the control rate and chunk
+(20 Hz, 8 of 15). Found: (1) **the front camera**: the plant's camera, 1 m from the objects' area, draws the 20 mm
+objects 4 to 6 pixels wide at 224, and the wrist camera, on its bracket out to the side, mostly sees the table beside
+the jaws; the AR4's jaws need about 4 mm laterally where the Panda's needed about 17. The pick tasks get a camera nearer
+the objects' area (`rig.PICK_CAMERA_*`, objects about twice as wide). (2) **Normalisation**: joint 4 barely moves in
+the pick data (std 0.002 rad, its rare excursions 45 standard deviations out); the scale is floored at 0.05
+(`--data.normalization.epsilon 0.05`) in the runs from here on. Seven of the nine runs were stopped and start again on
+the pick data drawn again with the new camera (`*_pc`: each demonstration drawn three times, once plain and twice in
+the training looks, no old-camera frames); DINOv3 seed 44 and DINOv2 seed 42 finish as the far-camera baseline.
+
 **Unmeasured assumptions** (guesses that make testing easier, all in `sim/pickup/rig.py` so that measured values
 replace them in one edit): the work area in front of the base where joint 1 near zero points the arm, the plant's stand
 45 cm out (`WORKSPACE_SHIFT`); the front camera's pose, the Panda's moved with the work area (`FRONT_CAMERA_*`); the
