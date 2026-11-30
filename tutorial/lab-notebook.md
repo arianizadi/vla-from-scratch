@@ -3039,8 +3039,14 @@ once in about 40 minutes and a frame drawn into it in under half a second, live 
 scenario). Not measured yet: Qwen at 1024 px; Cosmos3-Nano-Sim-Transfer (needs a GPU of its own); flicker (the clips
 are drawn, not yet repainted).
 
-**Status.** The sweep goes on (the bench at 0.985, lock 0.8, and from noise: the render, its depth, depth with
-segmentation, its blur, render with depth). Cosmos3-Nano-Sim-Transfer did not start: its layer
+**Status (2026-11-30, 06:20 PST).** The repaint sweep was stopped after the settings above (the controls from noise
+were not run: every generator composed a new scene from noise in the first tests). Phase B, under way on a GPU of
+its own: the 8 rooms of env v2 (00 to 03 training, bank A; 04 to 07 held out, bank B); the pick sets (clean and
+DART) drawn in the training rooms, 3 copies per episode as the pick-camera sets hold; the rooms arm and the 25% mix
+arm, DINOv3, seed 42 first, against the procedural arm's seed 42 (the port's run of the same recipe), then the cards
+(plain, the held-out looks, the held-out rooms live through the `room` scenario) and the open-loop test on FLUX.2-klein
+repaints (bank B, region lock) of 40 held-out (t - 20, t) pairs from 60 new evaluation episodes (seeds from
+1,000,000). Seeds 43 and 44 of every arm wait for GPUs. Cosmos3-Nano-Sim-Transfer did not start: its layer
 streaming refuses a causal model ("CPU offload requires non-causal two_way attention"), and in full it needs about 37 GB,
 more than the shared GPU has free; it waits for a GPU of its own. At 40 to 110 s per image on one shared GPU, repainting
 a training set frame by frame (the clean pick set: 349,000 images of both cameras) would take thousands of GPU-hours:
