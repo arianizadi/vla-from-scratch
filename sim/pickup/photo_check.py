@@ -18,8 +18,10 @@ For each frame and camera (photo_inputs.py's masks, photo_repaint.py's repaints)
   - realism: CLIP ViT-B/32 zero-shot probability of "a photograph" against "a 3D render" (a coarse realism score; the
     simulator's renders score it too).
 
-A repaint is accepted when the tool's and the target's IoU at 448 reach --iou (default 0.85 / 0.75) and the tool,
-the target and the tool-to-target vector each move less than --max_px pixels at 224 (default 2).
+A repaint is accepted when the target's IoU at 448 reaches --iou's second value (default 0.75) and it moves no more
+than --max_px pixels at 224 (default 2), the tool's outline moves no more than --max_px (edge_shift: gradient
+correlation, since SAM's extent on the arm differs between a render and a photograph of the same pose), and nothing
+new on the bench has the target's colour (lookalikes: a second hex nut, red handles beside a red cube).
 
   python -m sim.pickup.photo_check --inputs <inputs> --repaints <dir> [<dir2> ...]   (writes <dir>/check.json)
 
@@ -60,8 +62,12 @@ class Checker:
             self.text = F.normalize(self.clip.get_text_features(**t), dim=-1)
 
     @torch.no_grad()
-    def segment(self, img: Image.Image, boxes, points):
-        """SAM masks (bool, image size) for a list of [x0, y0, x1, y1] boxes, each with one point inside the part."""
+    def segment(self, img: Image.Image, boxes, points, truths):
+        """SAM masks (bool, image size) for a list of [x0, y0, x1, y1] boxes, each with one point inside the part: of
+        SAM's three proposals per prompt (part, whole, sub-part), the one nearest the simulator's mask of the part
+        (`truths`). With one proposal, SAM took the whole arm for the hand on photographs and the hand alone on renders
+        (the same pixels), which measured SAM's choice of extent, not where the part was. A part that moved is still
+        found where it moved to by every proposal, so the choice does not hide a shift."""
         inputs = self.sam_proc(
             images=img,
             input_boxes=[boxes],
@@ -69,9 +75,10 @@ class Checker:
             input_labels=[[[1] for _ in points]],
             return_tensors="pt",
         ).to(self.device)
-        out = self.sam(**inputs, multimask_output=False)
+        out = self.sam(**inputs, multimask_output=True)
         masks = self.sam_proc.post_process_masks(out.pred_masks.cpu(), inputs["original_sizes"].cpu())[0]
-        return masks[:, 0].numpy().astype(bool)
+        masks = masks.numpy().astype(bool)  # [parts, 3, H, W]
+        return np.stack([m[int(np.argmax([iou(c, t) for c in m]))] for m, t in zip(masks, truths, strict=True)])
 
     @torch.no_grad()
     def dino_feats(self, img: Image.Image):
@@ -139,8 +146,8 @@ def check_frame(ck, frame_dir, rep_dir, cam, gen_size=1024):
     points = [inside(truth[p]) for p in parts]
     res = dict(parts={})
     if parts:
-        on_rep = ck.segment(rep_img, boxes, points)
-        on_sim = ck.segment(sim_img, boxes, points)
+        on_rep = ck.segment(rep_img, boxes, points, [truth[p] for p in parts])
+        on_sim = ck.segment(sim_img, boxes, points, [truth[p] for p in parts])
         scale = 224 / gen_size
         for p, mr, ms in zip(parts, on_rep, on_sim, strict=True):
             r = dict(px=int(truth[p].sum()))
@@ -159,6 +166,15 @@ def check_frame(ck, frame_dir, rep_dir, cam, gen_size=1024):
             v_sim = np.subtract(t["_c_sim"], g["_c_sim"])
             v_rep = np.subtract(t["_c_rep"], g["_c_rep"])
             res["grip_to_target_err_px224"] = float(np.linalg.norm(v_rep - v_sim))
+        if t:
+            res["lookalikes"] = lookalikes(np.asarray(rep_img), on_rep[parts.index("target")], seg)
+    # the outlines' shift by gradient correlation (at 448), for the tool (SAM's extent on the arm is ambiguous)
+    sim448, rep448 = np.asarray(sim_img.resize((448, 448))), np.asarray(rep_img.resize((448, 448)))
+    for p in ("tool", "target"):
+        if truth[p].sum() >= 16:
+            (dx, dy), c = edge_shift(sim448, rep448, down(truth[p], 448))
+            res[f"edge_shift_px224_{p}"] = float(np.hypot(dx, dy) / 2)
+            res[f"edge_corr_{p}"] = c
     # DINOv2 patch features on the target's and the gripper's patches
     fs, fr = ck.dino_feats(sim_img), ck.dino_feats(rep_img)
     for p in ("target", "tool"):
@@ -181,15 +197,76 @@ def check_frame(ck, frame_dir, rep_dir, cam, gen_size=1024):
     return res
 
 
+def edge_shift(sim, rep, region, reach=8):
+    """Where a part's outline went: the shift (dx, dy, in pixels of these images) that best lines up the repaint's
+    gradient magnitude with the render's inside `region` (the part's mask widened), by normalised correlation, and that
+    correlation. Gradients, not colours: the repaint changes every material, the outline is what must stay."""
+    import cv2
+
+    def grad(img):
+        g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        g = cv2.GaussianBlur(g, (3, 3), 0)
+        return np.hypot(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+
+    a, b = grad(sim), grad(rep)
+    k = 2 * reach + 1
+    region = cv2.dilate(region.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    ys, xs = np.nonzero(region)
+    if len(xs) < 16:
+        return [0, 0], 0.0
+    y0, y1 = max(ys.min(), reach), min(ys.max() + 1, a.shape[0] - reach)
+    x0, x1 = max(xs.min(), reach), min(xs.max() + 1, a.shape[1] - reach)
+    if y1 <= y0 or x1 <= x0:
+        return [0, 0], 0.0
+    pa = a[y0:y1, x0:x1] * region[y0:y1, x0:x1]
+    pa = (pa - pa.mean()) / (pa.std() + 1e-6)
+    best, arg = -2.0, (0, 0)
+    for dy in range(-reach, reach + 1):
+        for dx in range(-reach, reach + 1):
+            pb = b[y0 + dy : y1 + dy, x0 + dx : x1 + dx] * region[y0:y1, x0:x1]
+            pb = (pb - pb.mean()) / (pb.std() + 1e-6)
+            c = float((pa * pb).mean())
+            if c > best:
+                best, arg = c, (dx, dy)
+    return list(arg), best
+
+
+def lookalikes(rep, target, seg, delta_e=12.0, sizes=(0.3, 4.0)):
+    """New things on the bench that look like the target: blobs on or above the table (not the target, not the other
+    objects, not the arm), between `sizes` times the target's area (a green mat under a green can is not a second
+    can), whose colour is within `delta_e` (CIELAB) of the target's median colour in the repaint. A repaint that draws a second blue hex nut, or red screwdriver handles
+    beside a red cube, makes "pick up the red cube" ambiguous."""
+    import cv2
+
+    if target.sum() < 8:
+        return 0
+    lab = cv2.cvtColor(rep, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab[..., 0] *= 100 / 255
+    lab[..., 1:] -= 128
+    ref = np.median(lab[target], axis=0)
+    if np.hypot(ref[1], ref[2]) < 15:  # a grey or dark target: colour cannot tell it apart
+        return 0
+    near = np.linalg.norm(lab - ref, axis=-1) < delta_e
+    k = max(3, int(0.02 * seg.shape[0]))
+    bench = cv2.dilate((seg == 1).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    known = cv2.dilate((target | np.isin(seg, (2, 3, 4, 5, 6))).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    cand = (near & bench & ~known).astype(np.uint8)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
+    area = stats[1:, cv2.CC_STAT_AREA]
+    return int(((area >= sizes[0] * target.sum()) & (area <= sizes[1] * target.sum())).sum())
+
+
 def accepted(r, iou_g, iou_t, max_px):
-    g, t = r["parts"].get("tool"), r["parts"].get("target")
+    """The target by SAM (its IoU and shift against SAM on the render), the tool by its outline (edge_shift: on the
+    arm SAM's choice of extent moved its masks by 6 to 12 pixels between renders and photographs of the same pose),
+    and no lookalikes."""
+    t = r["parts"].get("target")
     ok = True
-    if g:
-        ok &= g["iou448"] >= iou_g and g["shift_px224"] <= max_px
+    if "edge_shift_px224_tool" in r:
+        ok &= r["edge_shift_px224_tool"] <= max_px
     if t:
         ok &= t["iou448"] >= iou_t and t["shift_px224"] <= max_px
-    if "grip_to_target_err_px224" in r:
-        ok &= r["grip_to_target_err_px224"] <= max_px
+    ok &= r.get("lookalikes", 0) == 0
     return bool(ok)
 
 
@@ -232,12 +309,13 @@ def main():
     ap.add_argument("--max_px", type=float, default=2.0, help="largest shift at 224 accepted")
     ap.add_argument("--gen_size", type=int, default=1024)
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--set", default="frames", help="frames, or clips (a video generator's repaints)")
     args = ap.parse_args()
     inputs = Path(args.inputs)
     ck = Checker(args.device)
     for rep in map(Path, args.repaints):
         rows = []
-        for meta_path in sorted(rep.glob("frames/**/front.json")):
+        for meta_path in sorted(rep.glob(f"{args.set}/**/front.json")):
             rd = meta_path.parent
             fd = inputs / rd.relative_to(rep)
             for cam in ("front", "wrist"):
@@ -266,6 +344,13 @@ def summarize(rows):
             if pr:
                 for k in ("iou448", "iou224", "iou448_truth", "iou448_sam_on_sim", "shift_px224"):
                     d[f"{p}_{k}_median"] = float(np.median([x[k] for x in pr]))
+        d["lookalikes_any"] = float(np.mean([r.get("lookalikes", 0) > 0 for r in rr]))
+        for k in ("edge_shift_px224_tool", "edge_shift_px224_target", "edge_corr_tool", "edge_corr_target"):
+            v = [r[k] for r in rr if k in r]
+            if v:
+                d[f"{k}_median"] = float(np.median(v))
+                if "shift" in k:
+                    d[f"{k}_p90"] = float(np.percentile(v, 90))
         for k in ("grip_to_target_err_px224", "dino_cos_target", "dino_cos_tool", "dino_cos_all", "photo_prob", "photo_prob_sim"):
             v = [r[k] for r in rr if k in r]
             if v:

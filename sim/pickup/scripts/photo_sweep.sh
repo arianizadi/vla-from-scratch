@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The repaint study's sweep on one GPU (photo_repaint.py, then photo_check.py on each set):
-#   the region lock (the arm, gripper and objects held to the render until the noise falls to 0.95, 0.9 or 0.8) with
-#   both generators, and, from noise, what the generator is given (render, blur, depth, depth and segmentation, render
-#   and depth), on every 9th or 18th frame of the `frames` set (24 or 12 frames, both cameras). SDEdit strengths
+#   the region lock (the arm, gripper and objects held to the render until the noise falls to 0.95, 0.9 or 0.8; the
+#   table's outline until 0.97) with both generators, and, from noise, what the generator is given (render, blur, depth, depth and segmentation, render
+#   and depth), on every 18th or 27th frame of the `frames` set (12 or 8 frames, both cameras; at 30 to 60 s an image on a
+#   shared GPU of a loaded machine). SDEdit strengths
 #   0.7 to 0.92 were tried first and left the render almost unchanged (lab notebook).
 #
 #   PHOTO_INPUTS=<inputs> PHOTO_OUT=<dir> CUDA_VISIBLE_DEVICES=<GPU UUID> sim/pickup/scripts/photo_sweep.sh [names...]
@@ -16,10 +17,11 @@ PY=${PHOTO_PY:-.venv/bin/python}
 # Each setting: photo_repaint.py's arguments, then how many frames (every Nth of the 216).
 declare -A SETTINGS=(
   [klein_lock90]="--model klein --control rgb --steps 16 --lock 0.9"
-  [klein_lock80]="--model klein --control rgb --steps 16 --lock 0.8"
-  [klein_lock95]="--model klein --control rgb --steps 16 --lock 0.95"
-  [qwen_lock90]="--model qwen --control rgb --size 512 --steps 20 --lock 0.9 --offload"
-  [qwen_lock80]="--model qwen --control rgb --size 512 --steps 20 --lock 0.8 --offload"
+  [klein_lock90_t97]="--model klein --control rgb --steps 16 --lock 0.9 --lock_table 0.97"
+  [klein_lock80_t97]="--model klein --control rgb --steps 16 --lock 0.8 --lock_table 0.97"
+  [klein_lock95_t97]="--model klein --control rgb --steps 16 --lock 0.95 --lock_table 0.97"
+  [qwen_lock90_t97]="--model qwen --control rgb --size 512 --steps 20 --lock 0.9 --lock_table 0.97 --offload"
+  [qwen_lock80_t97]="--model qwen --control rgb --size 512 --steps 20 --lock 0.8 --lock_table 0.97 --offload"
   [klein_rgb]="--model klein --control rgb"
   [klein_blur]="--model klein --control blur"
   [klein_depth]="--model klein --control depth"
@@ -27,10 +29,12 @@ declare -A SETTINGS=(
   [klein_rgb_depth]="--model klein --control rgb_depth"
 )
 declare -A EVERY=(
-  [klein_lock90]=9 [klein_lock80]=9 [klein_lock95]=9 [qwen_lock90]=18 [qwen_lock80]=18
+  [klein_lock90]=18 [klein_lock90_t97]=18 [klein_lock80_t97]=18 [klein_lock95_t97]=18
+  [qwen_lock90_t97]=27 [qwen_lock80_t97]=27
   [klein_rgb]=18 [klein_blur]=18 [klein_depth]=18 [klein_depth_seg]=18 [klein_rgb_depth]=18
 )
-ORDER=(klein_lock90 klein_lock80 qwen_lock90 klein_lock95 qwen_lock80 klein_rgb klein_blur klein_depth klein_depth_seg klein_rgb_depth)
+ORDER=(klein_lock90 klein_lock90_t97 qwen_lock90_t97 klein_lock80_t97 qwen_lock80_t97 klein_lock95_t97 klein_rgb klein_blur
+  klein_depth klein_depth_seg klein_rgb_depth)
 NAMES=("$@")
 [ ${#NAMES[@]} -eq 0 ] && NAMES=("${ORDER[@]}")
 mkdir -p "$PHOTO_OUT"

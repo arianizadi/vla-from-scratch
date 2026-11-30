@@ -5,6 +5,7 @@ bit for bit at every frame) and drawn in the plain look by both cameras at sever
 
   rgb_<cam>_<size>.png    the simulator's image (the size a generator reads, and the policy's 224 and 448)
   depth_<cam>_<size>.npy  metres along the camera's axis, float16
+  bare_<cam>_448.png      the scene without the arm and the objects (for shadows carried into a composite)
   seg_<cam>_<size>.png    one class per pixel (CLASSES): background, table, arm, gripper (its base and jaws),
                           target, other objects, hand (the last link: the gripper's housing, the camera bracket)
 
@@ -28,6 +29,7 @@ import pyarrow.parquet as pq
 CLASSES = ("background", "table", "arm", "gripper", "target", "other", "hand")
 GRIPPER_BODIES = ("gripper_base", "left_jaw_body", "right_jaw_body")  # the AR4's gripper (robot.AR4_JAWS' bodies)
 HAND_BODY = "link_6"  # the last link: the gripper's housing and servo, the wrist camera's bracket
+BARE_SIZE = 448  # the scene without the arm and the objects is drawn at this size only
 PHASES = (0.15, 0.45, 0.7, 0.9)  # where in an episode the `frames` set draws its frames (approach to lift)
 
 
@@ -83,6 +85,15 @@ class Drawer:
         return rgb, depth.astype(np.float16), lab
 
 
+def camera_T(model, data, cam):
+    """World-from-camera (4x4) in OpenCV axes (x right, y down, z forward); MuJoCo's camera looks along -z, y up."""
+    c = model.camera(cam).id
+    T = np.eye(4)
+    T[:3, :3] = data.cam_xmat[c].reshape(3, 3) @ np.diag([1.0, -1.0, -1.0])
+    T[:3, 3] = data.cam_xpos[c]
+    return T
+
+
 def project(model, data, cam, point, size):
     """Pixel (x, y) of a world point in camera `cam` at `size` (MuJoCo's camera looks along -z, +y up)."""
     c = model.camera(cam).id
@@ -131,6 +142,13 @@ def _job(args):
                     Image.fromarray(rgb).save(d / f"rgb_{cam}_{s}.png")
                     np.save(d / f"depth_{cam}_{s}.npy", depth)
                     Image.fromarray(lab).save(d / f"seg_{cam}_{s}.png")
+            # the scene without the arm and the objects (their shadows go with them): the composite's shadow ratio
+            alpha = m.geom_rgba[:, 3].copy()
+            m.geom_rgba[np.isin(geom_class, (2, 3, 4, 5, 6)), 3] = 0.0
+            for cam in ("front", "wrist"):
+                rgb, _, _ = drawer(dd, cam, BARE_SIZE, geom_class)
+                Image.fromarray(rgb).save(d / f"bare_{cam}_{BARE_SIZE}.png")
+            m.geom_rgba[:, 3] = alpha
             meta = dict(
                 name=name,
                 episode=ep_index,
@@ -143,6 +161,8 @@ def _job(args):
                 objects=list(look.active),
                 state=states[t].tolist(),
                 tcp_px={c: project(m, dd, c, tcp, 224) for c in ("front", "wrist")},
+                cam_T={c: camera_T(m, dd, c).tolist() for c in ("front", "wrist")},
+                fovy={c: float(m.cam_fovy[m.camera(c).id]) for c in ("front", "wrist")},
                 target_px={c: project(m, dd, c, tgt, 224) for c in ("front", "wrist")},
             )
             (d / "meta.json").write_text(json.dumps(meta, indent=1))

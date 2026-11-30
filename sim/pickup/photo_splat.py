@@ -1,0 +1,277 @@
+"""A generated room as a Gaussian splat in the simulator's frame, and the simulator's frames drawn into it.
+
+Runs in the 3D environment (MapAnything, gsplat). For a room of photo_rooms.py with its seed and videos:
+
+  recon      the seed and every `--stride`th frame of each camera-path video through MapAnything (metric depth, camera
+             poses, intrinsics; the seed's camera is the world), then a splat fitted to those views: one Gaussian per
+             confident point to start, then means, scales, rotations, opacities and colours by photometric L1.
+  register   the splat moved into the simulator's frame: the seed's camera is the front camera (photo_rooms meta
+             front_T), and the scale is the median ratio of the simulator's depth to the splat's on the bench's pixels
+             of the seed view.
+  composite  photo_inputs.py's frames (drawn with camera poses and the scene without the arm and the objects): the
+             splat from each camera's pose (RGB and depth), the simulator's arm, gripper and objects over it where nearer
+             (a depth test), their shadows carried onto the bench as the ratio of the simulator's bench with and
+             without them.
+
+  python sim/pickup/photo_splat.py recon --room <rooms>/room00 --seed <repaints>/room00/front_1024.png
+  python sim/pickup/photo_splat.py register --room <rooms>/room00
+  python sim/pickup/photo_splat.py composite --room <rooms>/room00 --inputs <inputs> --out <dir>
+"""
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from PIL import Image
+
+FG = (2, 3, 4, 5, 6)  # photo_inputs.CLASSES: arm, gripper, target, other objects, hand
+
+
+def video_frames(path, stride):
+    import imageio.v2 as imageio
+
+    return [Image.fromarray(f) for i, f in enumerate(imageio.get_reader(path)) if i % stride == 0 and i > 0]
+
+
+def quat_mul(a, b):
+    aw, ax, ay, az = a.unbind(-1)
+    bw, bx, by, bz = b.unbind(-1)
+    return torch.stack(
+        [
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ],
+        -1,
+    )
+
+
+def mat_to_quat(R):
+    import scipy.spatial.transform as st
+
+    x, y, z, w = st.Rotation.from_matrix(R).as_quat()
+    return np.array([w, x, y, z])
+
+
+def recon(room, seed, stride=4, iters=3000, max_points=600_000, size=518):
+    from mapanything.models import MapAnything
+    from mapanything.utils.image import load_images
+
+    dev = "cuda"
+    paths = [seed]
+    tmp = room / "_views"
+    tmp.mkdir(exist_ok=True)
+    k = 0
+    for vid in sorted(room.glob("video_*/*.mp4")):
+        for im in video_frames(vid, stride):
+            p = tmp / f"v{k:03d}.png"
+            im.save(p)
+            paths.append(p)
+            k += 1
+    t0 = time.time()
+    model = MapAnything.from_pretrained(str(MAPANYTHING)).to(dev).eval()
+    views = load_images([str(p) for p in paths])
+    with torch.no_grad():
+        preds = model.infer(views, memory_efficient_inference=True, use_amp=True, amp_dtype="bf16", apply_mask=True,
+                            mask_edges=True)
+    t_ma = time.time() - t0
+    imgs, poses, Ks, pts, cols, confs = [], [], [], [], [], []
+    for v, p in zip(views, preds, strict=True):
+        img = p.get("img_no_norm")
+        img = img[0] if img is not None else (v["img"][0].permute(1, 2, 0) * 0.5 + 0.5)
+        img = img.float().clamp(0, 1).to(dev)
+        imgs.append(img)
+        poses.append(p["camera_poses"][0].float().to(dev))
+        Ks.append(p["intrinsics"][0].float().to(dev))
+        m = p["mask"][0].bool().squeeze(-1).to(dev) if "mask" in p else torch.ones(img.shape[:2], dtype=bool, device=dev)
+        pts.append(p["pts3d"][0].float().to(dev)[m])
+        cols.append(img[m])
+        confs.append(p["conf"][0].float().to(dev)[m] if "conf" in p else torch.ones(int(m.sum()), device=dev))
+    del model
+    torch.cuda.empty_cache()
+    P, C, W = torch.cat(pts), torch.cat(cols), torch.cat(confs)
+    if len(P) > max_points:
+        keep = torch.multinomial(W / W.sum(), max_points, replacement=False)
+        P, C = P[keep], C[keep]
+    splat = fit(P, C, imgs, poses, Ks, iters)
+    H, Wd = imgs[0].shape[:2]
+    torch.save(
+        dict(
+            splat={k: v.detach().cpu() for k, v in splat.items()},
+            poses=torch.stack(poses).cpu(),
+            Ks=torch.stack(Ks).cpu(),
+            size=(H, Wd),
+            seed_depth=preds[0]["depth_z"][0].float().squeeze(-1).cpu(),
+        ),
+        room / "splat.pt",
+    )
+    (room / "recon.json").write_text(
+        json.dumps(dict(views=len(paths), points=len(P), mapanything_s=round(t_ma, 1), total_s=round(time.time() - t0, 1)))
+    )
+    print(f"[splat] {room.name}: {len(paths)} views, {len(P)} points, {time.time() - t0:.0f} s")
+
+
+def fit(P, C, imgs, poses, Ks, iters):
+    from gsplat import rasterization
+
+    dev = P.device
+    n = len(P)
+    with torch.no_grad():  # initial scale: the distance to the nearest of a sample of other points
+        sample = P[torch.randperm(n, device=dev)[: min(n, 20000)]]
+        d = torch.cdist(P[: min(n, 200000)], sample).topk(4, largest=False).values[:, 1:].mean(-1)
+        s0 = torch.full((n,), float(d.median()), device=dev)
+    params = dict(
+        means=P.clone().requires_grad_(),
+        scales=torch.log(s0)[:, None].repeat(1, 3).requires_grad_(),
+        quats=torch.tensor([1.0, 0, 0, 0], device=dev).repeat(n, 1).requires_grad_(),
+        opacities=torch.logit(torch.full((n,), 0.5, device=dev)).requires_grad_(),
+        colors=torch.logit(C.clamp(0.02, 0.98)).requires_grad_(),
+    )
+    lrs = dict(means=1.6e-4, scales=5e-3, quats=1e-3, opacities=5e-2, colors=2.5e-3 * 10)
+    opt = torch.optim.Adam([dict(params=[v], lr=lrs[k]) for k, v in params.items()], eps=1e-15)
+    viewmats = torch.linalg.inv(torch.stack(poses))
+    Ks = torch.stack(Ks)
+    H, W = imgs[0].shape[:2]
+    target = torch.stack(imgs)
+    for it in range(iters):
+        i = torch.randint(len(imgs), (1,)).item()
+        out, _, _ = rasterization(
+            params["means"],
+            F.normalize(params["quats"], dim=-1),
+            torch.exp(params["scales"]),
+            torch.sigmoid(params["opacities"]),
+            torch.sigmoid(params["colors"]),
+            viewmats[i : i + 1],
+            Ks[i : i + 1],
+            W,
+            H,
+            packed=False,
+        )
+        loss = (out[0] - target[i]).abs().mean()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        if it % 500 == 0:
+            print(f"[splat] fit {it}/{iters} L1 {loss.item():.4f}", flush=True)
+    return params
+
+
+def register(room):
+    """The splat in the simulator's frame (metres): rotate, scale and translate its Gaussians."""
+    d = torch.load(room / "splat.pt")
+    meta = json.loads((room / "meta.json").read_text())
+    front = np.array(meta["front_T"])
+    sim_depth = np.load(room / "depth_front_1024.npy").astype(np.float32)
+    seg = np.array(Image.open(room / "seg_front_1024.png"))
+    H, W = d["size"]
+    ma = d["seed_depth"].numpy()
+    sim_d = np.array(Image.fromarray(sim_depth).resize((W, H), Image.BILINEAR))
+    bench = np.array(Image.fromarray((seg == 1).astype(np.uint8) * 255).resize((W, H), Image.NEAREST)) > 0
+    ok = bench & (ma > 0) & np.isfinite(ma)
+    s = float(np.median(sim_d[ok] / ma[ok]))
+    P0 = d["poses"][0].numpy()
+    M = front @ np.diag([s, s, s, 1.0]) @ np.linalg.inv(P0)  # simulator-from-splat (a similarity)
+    R = M[:3, :3] / s
+    sp = d["splat"]
+    means = (torch.from_numpy(M[:3, :3]).float() @ sp["means"].T).T + torch.from_numpy(M[:3, 3]).float()
+    q = torch.from_numpy(mat_to_quat(R)).float()
+    quats = quat_mul(q.expand_as(sp["quats"]), F.normalize(sp["quats"], dim=-1))
+    sim = dict(means=means, quats=quats, scales=sp["scales"] + np.log(s), opacities=sp["opacities"], colors=sp["colors"])
+    torch.save(sim, room / "splat_sim.pt")
+    (room / "register.json").write_text(json.dumps(dict(scale=s, bench_pixels=int(ok.sum()))))
+    print(f"[splat] {room.name}: scale {s:.3f} from {int(ok.sum())} bench pixels")
+
+
+def render(sim, T, fovy, size, dev="cuda"):
+    """The splat from world-from-camera T (OpenCV axes): RGB (0-1) and depth (m, inf where empty)."""
+    from gsplat import rasterization
+
+    f = 0.5 * size / np.tan(np.radians(fovy) / 2)
+    K = torch.tensor([[f, 0, size / 2], [0, f, size / 2], [0, 0, 1]], dtype=torch.float32, device=dev)[None]
+    view = torch.linalg.inv(torch.as_tensor(np.asarray(T), dtype=torch.float32, device=dev))[None]
+    with torch.no_grad():
+        out, alpha, _ = rasterization(
+            sim["means"].to(dev),
+            F.normalize(sim["quats"].to(dev), dim=-1),
+            torch.exp(sim["scales"].to(dev)),
+            torch.sigmoid(sim["opacities"].to(dev)),
+            torch.sigmoid(sim["colors"].to(dev)),
+            view,
+            K,
+            size,
+            size,
+            render_mode="RGB+ED",
+            near_plane=0.01,
+        )
+    rgb = out[0, ..., :3].clamp(0, 1).cpu().numpy()
+    depth = out[0, ..., 3].cpu().numpy()
+    depth[alpha[0, ..., 0].cpu().numpy() < 0.5] = np.inf
+    return rgb, depth
+
+
+def composite_frame(sim, fd, cam, size=448):
+    meta = json.loads((fd / "meta.json").read_text())
+    bg, bg_depth = render(sim, meta["cam_T"][cam], meta["fovy"][cam], size)
+    rgb = np.asarray(Image.open(fd / f"rgb_{cam}_{size}.png").convert("RGB"), np.float32) / 255
+    bare = np.asarray(Image.open(fd / f"bare_{cam}_{size}.png").convert("RGB"), np.float32) / 255
+    seg = np.array(Image.open(fd / f"seg_{cam}_{size}.png"))
+    depth = np.load(fd / f"depth_{cam}_{size}.npy").astype(np.float32)
+    fg = np.isin(seg, FG) & (depth < bg_depth + 0.01)
+    lum = lambda x: x @ np.array([0.299, 0.587, 0.114], np.float32)  # noqa: E731
+    shade = np.clip(lum(rgb) / np.maximum(lum(bare), 1e-3), 0.25, 1.0)[..., None]
+    out = np.where(fg[..., None], rgb, bg * np.where((seg == 1)[..., None], shade, 1.0))
+    return (255 * out).astype(np.uint8), (255 * bg).astype(np.uint8)
+
+
+def composite(room, inputs, out, sets=("frames",)):
+    sim = torch.load(room / "splat_sim.pt")
+    n, t0 = 0, time.time()
+    for s in sets:
+        for meta in sorted(Path(inputs).glob(f"{s}/**/meta.json")):
+            fd = meta.parent
+            od = Path(out) / fd.relative_to(inputs)
+            od.mkdir(parents=True, exist_ok=True)
+            for cam in ("front", "wrist"):
+                img, bg = composite_frame(sim, fd, cam)
+                im = Image.fromarray(img)
+                im.save(od / f"{cam}_448.png")
+                im.resize((224, 224), Image.LANCZOS).save(od / f"{cam}_224.png")
+                im.resize((1024, 1024), Image.LANCZOS).save(od / f"{cam}_1024.png")
+                Image.fromarray(bg).save(od / f"{cam}_bg_448.png")
+                (od / f"{cam}.json").write_text(json.dumps(dict(room=room.name)))
+                n += 1
+    print(f"[splat] {n} composites from {room.name}, {(time.time() - t0) / max(n, 1) * 1000:.0f} ms each")
+
+
+MAPANYTHING = Path("/models/map-anything-apache")
+
+
+def main():
+    global MAPANYTHING
+    ap = argparse.ArgumentParser()
+    ap.add_argument("stage", choices=("recon", "register", "composite"))
+    ap.add_argument("--room", required=True)
+    ap.add_argument("--seed")
+    ap.add_argument("--inputs")
+    ap.add_argument("--out")
+    ap.add_argument("--stride", type=int, default=4)
+    ap.add_argument("--iters", type=int, default=3000)
+    ap.add_argument("--mapanything", default=str(MAPANYTHING), help="MapAnything's weights (a local folder)")
+    args = ap.parse_args()
+    MAPANYTHING = Path(args.mapanything)
+    room = Path(args.room)
+    if args.stage == "recon":
+        recon(room, Path(args.seed), args.stride, args.iters)
+    elif args.stage == "register":
+        register(room)
+    else:
+        composite(room, args.inputs, args.out)
+
+
+if __name__ == "__main__":
+    main()

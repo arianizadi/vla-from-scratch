@@ -146,6 +146,12 @@ def edit_prompt(meta, cam, control, bank):
     room, surface, light, clutter, _ = scene_prompt(meta["episode"], bank)
     extra = " The second image is the first one's depth map." if control == "rgb_depth" else ""
     behind = f"{room}" + (f", with {clutter} far in the background" if clutter else "")
+    if meta.get("empty"):  # photo_rooms.py's seed: the bench alone, seen by the front camera
+        return (
+            f"Make this image look like a real photograph of an empty workbench: {surface}, in {behind}, {light}. "
+            f"Keep the camera and the bench's edges exactly where they are; nothing on the bench top. Photographic, "
+            f"natural camera noise, real shadows."
+        )
     if cam == "wrist":
         return (
             f"Make this image look like a real photograph of the same scene.{extra} It is the view of a small camera "
@@ -209,15 +215,16 @@ class SDEdit:
     """Start the denoising from the reference image's latents noised to sigma `strength` (both pipelines put the first
     reference image's packed latents in the same token layout as the output's).
 
-    Region lock (`lock_mask`, `lock_until`): while the noise level is above `lock_until`, the latent tokens under the
-    mask (the arm, the gripper, the objects) are reset after every step to the reference's own latents noised to that
-    level, with the same noise the denoising started from; the rest (the table, the room) is generated freely. Below
-    `lock_until` the whole image is denoised together, so the locked parts take the photograph's materials and light
-    while their outline is the simulator's."""
+    Region lock (`lock_levels`: one noise level per latent token, 0 for a free token): while the noise level is above a
+    token's level, the token is reset after every step to the reference's own latents noised to the present level,
+    with the same noise the denoising started from. The arm, the gripper and the objects are held to a low level, the
+    table (with --lock_table) to a high one (its outline and horizon only, its surface free), the room is free. Below
+    its level a token is denoised with the rest, so the locked parts take the photograph's materials and light while
+    their outline is the simulator's."""
 
     def __init__(self, pipe, kind):
         self.pipe, self.kind, self.strength = pipe, kind, None
-        self.lock_mask, self.lock_until = None, 0.0
+        self.lock_levels = None
         self.latents = self.image_latents = self.noise = None
         orig_prep = pipe.prepare_latents
         orig_set = pipe.scheduler.set_timesteps
@@ -273,28 +280,40 @@ class SDEdit:
 
     def callback(self, pipe, i, t, kw):
         """After step i: lock the masked tokens (see the class)."""
-        if self.lock_mask is None:
+        if self.lock_levels is None:
             return kw
         s = pipe.scheduler
         sigma = float(s.sigmas[min(i + 1, len(s.sigmas) - 1)])
-        if sigma <= self.lock_until:
+        held = (self.lock_levels > 0) & (self.lock_levels < sigma)
+        if not bool(held.any()):
             return kw
         lat = kw["latents"]
         img = self.reference(lat)
-        assert self.lock_mask.numel() == lat.shape[1], "the lock mask must match the latent tokens"
-        m = self.lock_mask.to(lat.device, lat.dtype)[None, :, None]
+        assert held.numel() == lat.shape[1], "the lock levels must match the latent tokens"
+        m = held.to(lat.device, lat.dtype)[None, :, None]
         kw["latents"] = m * ((1 - sigma) * img + sigma * self.noise) + (1 - m) * lat
         return kw
 
 
-def token_mask(seg, tokens, classes=(2, 3, 4, 5, 6)):
-    """The packed latent tokens (row-major on a square grid) with any pixel of `classes`: arm, gripper, target, other
-    objects, hand."""
+def token_mask(seg, tokens, classes=(2, 3, 4, 5, 6), share=0.0):
+    """The packed latent tokens (row-major on a square grid) with more than `share` of their pixels in `classes`
+    (default: any pixel of the arm, gripper, target, other objects or hand)."""
     n = int(round(tokens**0.5))
     keep = np.isin(seg, classes).astype(np.float32)
     k = seg.shape[0] // n
-    pooled = keep[: n * k, : n * k].reshape(n, k, n, k).max(axis=(1, 3))
+    blocks = keep[: n * k, : n * k].reshape(n, k, n, k)
+    pooled = blocks.max(axis=(1, 3)) if share == 0 else (blocks.mean(axis=(1, 3)) > share).astype(np.float32)
     return torch.from_numpy(pooled.reshape(-1))
+
+
+def lock_levels(seg, tokens, lock, lock_table=None):
+    """Per token: the noise level it is held to the render until (0: free). The table where at least half a token is
+    table and nothing of the foreground, at `lock_table`; the foreground at `lock`."""
+    levels = torch.zeros(tokens)
+    if lock_table is not None:
+        levels[token_mask(seg, tokens, classes=(1,), share=0.5) > 0] = lock_table
+    levels[token_mask(seg, tokens) > 0] = lock
+    return levels
 
 
 def load(model, device, offload=False, fp8=True):
@@ -349,6 +368,12 @@ def main():
         default=None,
         help="region lock: the arm, gripper and objects held to the render until the noise falls to this level",
     )
+    ap.add_argument(
+        "--lock_table",
+        type=float,
+        default=None,
+        help="with --lock: the table held to the render until this (higher) level: its outline, not its surface",
+    )
     ap.add_argument("--prompt_style", choices=("edit", "describe"), default="edit")
     ap.add_argument("--offload", action="store_true", help="model CPU offload (less GPU memory, slower)")
     ap.add_argument("--bf16", action="store_true", help="keep the weights in bfloat16 (more GPU memory; see load)")
@@ -380,8 +405,7 @@ def main():
             g = torch.Generator(device).manual_seed(seed)
             if args.lock is not None:
                 seg = np.array(_drawn(fd, "seg", cam, args.size))
-                sd.lock_mask = token_mask(seg, (args.size // 16) ** 2)
-                sd.lock_until = args.lock
+                sd.lock_levels = lock_levels(seg, (args.size // 16) ** 2, args.lock, args.lock_table)
             torch.cuda.synchronize()
             t = time.time()
             if args.model == "qwen":
