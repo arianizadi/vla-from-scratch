@@ -74,6 +74,7 @@ class Replayer:
         self.random_start = bool(info.get("random_start"))
         self.settle = bool(info.get("expert_settle"))  # collect.py --expert_settle
         self.swap = bool(info.get("swap_positions"))  # collect.py --swap_positions
+        self.diverse = bool(info.get("diverse_approach"))  # collect.py --diverse_approach
         self.env = PickupEnv(self.task, leaf_fix=self.leaf_fix, park_reset=self.park_reset)
         self.env.swap_positions = self.swap
         self.expert = ScriptedExpert(self.env, seed=0)  # for random_start's inverse kinematics only
@@ -114,7 +115,7 @@ class Replayer:
         own with collect.py's DART noise drawn again from the seed, the actions recorded the expert's."""
         env = self.env = PickupEnv(self.task, leaf_fix=self.leaf_fix, park_reset=self.park_reset)
         env.swap_positions = self.swap
-        expert = ScriptedExpert(env, seed=worker_id, settle=self.settle)
+        expert = ScriptedExpert(env, seed=worker_id, settle=self.settle, diverse=self.diverse)
         self.expert = expert
         budget = env.max_steps
         for seed in seeds:

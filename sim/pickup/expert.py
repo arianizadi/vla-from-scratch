@@ -74,6 +74,10 @@ PRUNE_OPEN = 0.6 if OBJECT_SCALE == 1.0 else 1.0  # gripper command on the way t
 # need, with these light, stiffly squeezed contacts: a 20 mm cube slid 1.2 mm per control step lifted at 16 cm/s and
 # not at all at 8 cm/s)
 LIFT_SPEED_AR4 = 0.06
+PICK_TILT = np.radians(50)  # a broad pick (ScriptedExpert diverse): the hand tilted up to this from straight down
+PICK_TILT_FORCED = np.radians(80)  # in a situation that forces a broad pick (scenarios_pick.py)
+PICK_BACK = 0.10  # metres back along the hand's axis a broad pick must reach (its approach)
+PICK_CLEAR = 0.004  # metres the hand keeps from the table and the other objects at a broad pick
 STUCK_STEPS = 150  # the AR4: control steps a waypoint may take to reach before the expert plans again
 # DAgger labels (ScriptedExpert.label): how far the set-point may lead the hand along a waypoint's line (metres), and
 # the joint difference (radians) past which the inverse kinematics restarts from the joints as they are
@@ -125,12 +129,24 @@ class ScriptedExpert:
         return super().__new__(cls)
 
     def __init__(
-        self, env: PickupEnv, seed: int = 0, reactive: bool = False, side: str = "clearance", settle: bool = False
+        self,
+        env: PickupEnv,
+        seed: int = 0,
+        reactive: bool = False,
+        side: str = "clearance",
+        settle: bool = False,
+        diverse: bool = False,
     ):
         """`settle` (pruning): before the jaws close on a shoot, wait at the cut until the hand has settled there (the
         arm's rule: arm.PandaArm.settle_step, the set-point corrected for the arm's sag meanwhile). Off by default: the
         existing demonstrations close as soon as the hand arrives."""
         assert side in ("clearance", "preferred"), side
+        # `diverse` (the AR4): every approach the arm can make, not one preferred pose. A grip of a shoot takes the
+        # planner's candidates (in from either side level, from above or below, leaning along the shoot, the wrist
+        # either way round) in a random order and makes the first with a way in; a pick samples the hand's tilt (up to
+        # PICK_TILT from straight down, about the jaws' closing axis), its yaw among the object's symmetric grasps and
+        # the wrist's branch, and takes the first it can reach clear of the table and the other objects
+        self.diverse = diverse
         self.settle = settle
         self.offset = np.zeros(3)  # the set-point's correction while settling (zero unless `settle`)
         self.env = env
@@ -343,6 +359,21 @@ class ScriptedExpert:
         grasp = np.array([p[0] + xy_noise[0], p[1] + xy_noise[1], max(p[2], 0.018 * OBJECT_SCALE)])
         speed = self.rng.uniform(0.8, 1.2) * V
         approach = grasp + [0, 0, self.rng.uniform(0.10, 0.14) * SCALE]
+        broad = self.diverse or "broad_pick" in env.flags  # (scenarios_pick.py: a situation that forces it)
+        if broad and (R_pick := self._pick_orientation(grasp, yaw_off, obj["grasp_sym"])) is not None:
+            back = self.rng.uniform(0.10, 0.14) * SCALE
+            approach = grasp - R_pick[:, 2] * back
+            J = JOINT_MOVE if self.arm.JOINT_SPEED else 0.40 * speed
+            self.waypoints = [
+                (approach, 1.0, J, 0, R_pick),
+                (grasp, 1.0, 0.18 * speed, 2, R_pick),
+                (grasp, 0.0, 0.0, 8, R_pick),
+                (grasp + [0, 0, self.rng.uniform(0.18, 0.24) * SCALE], 0.0, self.lift_speed * speed, 1000, R_pick),
+            ]
+            if again and self.des_pos[2] < approach[2] - 0.02:
+                self.waypoints.insert(0, (np.array([self.des_pos[0], self.des_pos[1], approach[2]]), 1.0, 0.40 * speed, 0, self.des_R))
+            self.wp, self.dwell, self.yaw_off, self.planned_xy = 0, 0, yaw_off, p[:2].copy()
+            return
         # (position, gripper, max speed m/s, dwell steps after arrival)
         self.waypoints = [
             (approach, 1.0, 0.40 * speed, 0),
@@ -357,6 +388,50 @@ class ScriptedExpert:
         self.dwell = 0
         self.yaw_off = yaw_off
         self.planned_xy = p[:2].copy()
+
+    def _pick_orientation(self, grasp, yaw_off, sym, tries=16):
+        """A broad pick (diverse): of up to `tries` draws of the hand's tilt (uniform in 0 to PICK_TILT, either way,
+        about the jaws' closing axis, so the jaws still close level across the object), its yaw (the planned yaw plus a
+        whole number of the object's symmetry, or any yaw for a round object) and the jaws either way round, the first
+        the arm reaches at the grasp and PICK_BACK back along its axis, clear of the table and the other objects
+        (PICK_CLEAR). None if no draw is."""
+        env, arm = self.env, self.arm
+        m = env.model
+        obstacles = {m.geom("table").id: PICK_CLEAR}
+        for n in env.active:
+            if n != env.target:
+                b = m.body(n).id
+                obstacles.update({g: PICK_CLEAR for g in range(m.ngeom) if m.geom_bodyid[g] == b and m.geom_contype[g]})
+        for s in env.scenarios:  # a situation's props (a pedestal, a plate above the target)
+            if s.applied:
+                obstacles.update({g: PICK_CLEAR for g in getattr(s, "obstacles", lambda env: [])(env)})
+        tries = tries if "broad_pick" not in env.flags else 3 * tries
+        for _ in range(tries):
+            if sym is None:
+                yaw = yaw_off + self.rng.uniform(-np.pi, np.pi)
+            else:
+                yaw = yaw_off + sym * int(self.rng.integers(0, max(1, int(round(2 * np.pi / sym)))))
+            tmax = PICK_TILT if "broad_pick" not in env.flags else PICK_TILT_FORCED
+            tilt = self.rng.uniform(-tmax, tmax)
+            c, s_ = np.cos(tilt), np.sin(tilt)
+            R = _rotz(yaw) @ self.R_home @ np.array([[c, 0, s_], [0, 1, 0], [-s_, 0, c]])
+            if self.rng.random() < 0.5:
+                R = R @ np.diag([-1.0, -1.0, 1.0])
+            # as the expert will move: in joint space from its joints to the approach (the joints the solver finds from
+            # there, arm.joint_goal), then in along the hand's axis to the grasp, each pose solved from the last
+            q_back = arm.joint_goal(self.q_cmd, grasp - R[:, 2] * PICK_BACK, R)
+            if q_back is None:
+                continue
+            arm.data.qpos[:] = env.data.qpos
+            qs, clear = q_back, arm.clearance(q_back, 1.0, obstacles) >= 0
+            for f in (0.75, 0.5, 0.25, 0.0):
+                if not clear:
+                    break
+                qs = arm.ik(qs, grasp - R[:, 2] * PICK_BACK * f, R, iters=60)
+                clear = arm._reaches(qs, grasp - R[:, 2] * PICK_BACK * f, R) and arm.clearance(qs, 1.0, obstacles) >= 0
+            if clear:
+                return R
+        return None
 
     def side_orientation(self, toward):
         """Gripper pointing horizontally along `toward` (unit, in the table plane), fingers closing sideways.
@@ -576,7 +651,7 @@ class ScriptedExpert:
         order = sorted(remaining, key=lambda n: abs(self._turn_needed(n)))
         plans = {}
         for n in order:
-            p = plan_cut(env, n, start, cut_s=(s0, 0.042 * SCALE))
+            p = plan_cut(env, n, start, cut_s=(s0, 0.042 * SCALE), rng=self.rng if self.diverse else None)
             if p is not None:
                 plans[n] = p
                 break
@@ -628,7 +703,7 @@ class ScriptedExpert:
 
         s0 = self.rng.uniform(0.031, 0.039) * SCALE
         start = (self.des_pos.copy(), R_now, self.q_cmd.copy())
-        p = plan_cut(self.env, name, start, cut_s=(s0, 0.042 * SCALE))
+        p = plan_cut(self.env, name, start, cut_s=(s0, 0.042 * SCALE), rng=self.rng if self.diverse else None)
         return None if p is None else self._grip_waypoints(name, p, R_now, lane_x, speed)
 
     def _grip_waypoints(self, name, p, R_now, lane_x, speed):
@@ -745,8 +820,11 @@ class ScriptedExpert:
             key = (id(self.waypoints), self.wp)
             self._wp_age = self._wp_age + 1 if getattr(self, "_age_key", None) == key else 0
             self._age_key = key
-            if env.plant_task and self._wp_age > STUCK_STEPS and self.dwell == 0:
-                self.replan()
+            if self._wp_age > STUCK_STEPS and self.dwell == 0:
+                if env.plant_task:
+                    self.replan()
+                else:  # a pick: plan it again from where the hand is (another approach is drawn)
+                    self._plan(again=True)
                 self._age_key = None
         target, grip, speed, dwell, *rest = self.waypoints[self.wp]
         R_target = rest[0] if rest else None

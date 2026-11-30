@@ -2686,6 +2686,50 @@ five collections (3029 kept), in `results/pickup/reach/`. GPUs 6 and 7 of an L40
 GPU-hours held, mostly at low load; the expert and the collections run on the CPU and render on the GPU).
 
 
+## Moving to the AR4
+
+From 2026-11-29 the simulation trains for an Annin AR4 MK3 with its two-jaw servo gripper, the arm the policy is meant
+to run on; the Panda's work is over (its datasets are deleted, the checkpoints this notebook cites are kept). Two
+models of the arm are used: a public stand-in transcribed from the MIT-licensed ROS description
+(`sim/pickup/assets/third_party/annin_ar4/`, the URDF's joint frame), the default, and the real arm's calibrated model,
+kept private (its firmware joint frame, so that joint angles are the real arm's numbers). Every number in this
+section is the private model's unless marked "stand-in". The code: `sim/pickup/robot.py` (which arm, its joints,
+gripper, tool frame and home, from the model: `PICKUP_ARM`, `PICKUP_ARM_XML`), `arm.AR4Arm` (training-pipeline.md,
+section 8, lists every change), `sim/pickup/expert_check.py` (the expert measured).
+
+**The test is a grip now, not a cut.** The real gripper cannot cut. A grip of a target (a side shoot, a stem): the
+gripper commanded shut, the target between the jaws inside its grip zone (20 to 50 mm out along a shoot from the main
+stem's axis), **both** jaw pads touching it, for 3 control steps in a row. Each grip records its error from the
+intended point (on the shoot's axis 35 mm out), in mm, in all and by axis (`env.grip_error`; results.json:
+`grip_errors`). A shoot gripped is pinched off (its outer part comes free, as a cut's did), so pruning still shows its
+progress and the tasks keep their structure; pick-ups stay lift-and-hold. User-facing names follow (`gripped`,
+`grip_checks`, `grip_off_band`); the instructions are unchanged. The Panda's coupled fingers rarely touch a rigid
+shoot with both pads, so the Panda's `prune` expert fails the new rule (0 of 16): it is kept loadable, no more.
+
+**What the AR4 needed, in the order it showed** (each found from an expert trace, `expert_check.py --debug`):
+
+| Found | Measured | Done |
+|---|---|---|
+| The servos chatter | the arm held still at a pose: every joint's force flipping between its limits each step, the hand 11 mm low | implicit-in-velocity integration for the AR4 (its servos' damping, kv up to 80 on an armature of 0.01, is unstable explicit at 2 ms): the same pose held to 0.06 degrees |
+| Small objects slide out | a 20 mm cube lifted at 16 cm/s crept down the 6 mm pads 1.2 mm a step and fell out; at 8 cm/s it did not move; no-slip iterations, friction 3 and other solver settings changed nothing; explicit and RK4 integration held it but chatter | the AR4's expert lifts at 6 cm/s: `pick_cube` 25 to 61 of 64, `pick_target` 35 to 59 of 64 |
+| The jaws pass through a shoot | an unlimited servo shuts the 10 g jaws in a few milliseconds (about 8 m/s at contact): they closed through a 6 mm shoot | the gripper's servo moves its whole stroke in 0.4 s (assumed, not measured on the real gripper) |
+| The IK folds the arm over its shoulder | from the real home pose (pointing to the side) the solver reached the front with joint 1 turned backwards, joints 2 and 3 at their limits: 14 of 32 `pick_cube` starts stuck | the IK seeded from the home posture turned on joint 1 toward the target; 6 joints: no posture bias; where the solver ends outside the limits, again from the wrist flipped and from the turned home |
+| The forearm's roll drifts | with the wrist nearly straight, joints 4 and 6 turn the tool alike; joint 4 ran into its limit and the wrist flipped | joint 4 costs five times the others in the solver |
+| Joint 6 turns less than a full turn | 325 degrees: an orientation and its half turn are not both reachable | every orientation tried both ways round (the jaws are alike) |
+| The wrist camera's mount | the real arm's camera hangs on a bracket far out to one side, level with the fingertips: it hit the table pressing a button, the plant on the way to a shoot, and the arm's own first link when the arm folded near its base (the hand 5 cm short of its set-point, no contact with the world) | pressing with the bracket level across the table and leaning 10 degrees; "pointing down" with the bracket across the table; the planner checks every link from the forearm out, the mount included, against the plant and the arm itself (5 mm) |
+| The scene is too tight | scaled by 0.7, 0.8 or 0.9 about the base (the plant with it), the expert gripped no shoot in 32 `prune` episodes: at the cut the hand met the stem, the flower, the pot or the other shoots for every orientation it could reach | the scene at full size, moved 10 cm toward the robot (the stand 45 cm out); a facing shoot then had a way in from the canonical start in 12 of 12 layouts; the objects to pick scaled by 0.45 to fit the 28 mm jaws |
+| The planner and the expert disagree | the planner stepped its set-points freely, the expert caps joint speed (1.2 rad/s, under the real controller's): the paths parted and the expert stuck or hit the stem | the planner simulates the cap; turns and travel to the lane are joint-space moves (a straight line through the joints, checked), the approach a straight line; `prune_one` 40 to 52 of 64 |
+| No way in from the front | for some layouts no orientation reaches the facing shoot clear of its own leaves, the stem and the pot | the plate turned 30 then 60 degrees either way and planned again; any shoot with a way in as the plant stands is gripped first, turned or not |
+| A waypoint never reached | the arm held back where its plan said it was clear | a waypoint not reached in 150 steps: planned again from where the arm is |
+| The AR4 is slower | the joint-speed cap and the turns | episode limits half as long again (`prune` 1500 steps) |
+
+**The scripted expert on the AR4** (`expert_check.py`, random starts, settling on, layouts from seed 0, the private
+model; Wilson 95% intervals):
+
+EXPERT
+
+PIPELINE
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |

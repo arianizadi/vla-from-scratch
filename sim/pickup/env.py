@@ -851,6 +851,7 @@ class PickupEnv:
         d.ctrl[:nj] = q0
         d.ctrl[nj] = self.robot.gripper_ctrl(1.0)
         self.grip_target = 1.0  # the gripper command in force (1 open, 0 shut)
+        self.closes: list[dict] = []  # every time the jaws were commanded shut this episode: the approach (approach())
         self.grip_errors = {}
 
         cfg = TASKS[self.task]
@@ -927,7 +928,10 @@ class PickupEnv:
         action = np.asarray(action, dtype=np.float64)
         nj = self.nj
         self.data.ctrl[:nj] = np.clip(action[:nj], self.ctrl_lo, self.ctrl_hi)
+        was_open = self.grip_target >= 0.5
         self.grip_target = float(np.clip(action[nj], 0.0, 1.0))
+        if was_open and self.grip_target < 0.5:  # the jaws commanded shut: how the hand came at what it closes on
+            self.closes.append(dict(approach(self), step=self.steps))
         grip_ctrl, grip_step = self.robot.gripper_ctrl(self.grip_target), self.robot.gripper_ctrl_rate * TIMESTEP
         # pruning: the next shoot is named once the step after a cut begins (named shoots: the named one stays named;
         # reasoning tasks: the next shoot of those to cut)
@@ -1523,7 +1527,8 @@ class PickupEnv:
         s = float(np.clip((self.tcp_pos() - a) @ d, *CUT_ZONE))
         end = CUT_GAP + SHOOT_R  # the capsules' caps end CUT_GAP from the cut, so the pieces never overlap
         self.shoots[name]["cut_s"] = s
-        self.grip_errors[name] = grip_error(self, name)  # where the jaws were, before the piece comes free
+        # where the jaws were, before the piece comes free, and how the hand came at it (approach)
+        self.grip_errors[name] = dict(grip_error(self, name), **approach(self))
         self._shape_shoot(name, s - end, s + end)
         self.data.eq_active[self.shoot_weld[name]] = 0
         self.cut.add(name)
@@ -1646,3 +1651,28 @@ def grip_error(env, name) -> dict:
         side_mm=mm(h[0]),
         depth_mm=mm(h[2]),
     )
+
+
+APPROACH_BINS = ("top", "tilted", "side", "below")
+
+
+def approach(env) -> dict:
+    """How the hand is turned now, in bins a report can count (the AR4's full range of grip approaches):
+    `bin` by the angle of the tool's axis from pointing straight down (`tilt_deg`): top (under 20 degrees), tilted
+    (20 to 70), side (70 to 110: level), below (over 110: pointing up, the hand under its target); `flip` the wrist's
+    branch (joint 5's sign: the same hand reached with the wrist bent either way); `roll_deg` the jaws' closing axis
+    about the tool's axis (0 to 180: the jaws are alike), against the vertical plane through the tool's axis, or for a
+    hand pointing straight down against the robot's x axis, binned in 45-degree steps (`roll_bin`)."""
+    R = env.data.site_xmat[env.tcp_id].reshape(3, 3)
+    z, y = R[:, 2], R[:, 1]
+    tilt = float(np.degrees(np.arccos(np.clip(-z[2], -1.0, 1.0))))
+    b = "top" if tilt < 20 else "tilted" if tilt < 70 else "side" if tilt <= 110 else "below"
+    up = np.array([0.0, 0.0, 1.0])
+    ref = up - (up @ z) * z
+    if np.linalg.norm(ref) < 1e-3:
+        ref = np.array([1.0, 0.0, 0.0]) - z[0] * z
+    ref /= np.linalg.norm(ref)
+    other = np.cross(z, ref)
+    roll = float(np.degrees(np.arctan2(y @ other, y @ ref))) % 180.0
+    flip = "wrist+" if env.data.qpos[min(4, env.nj - 1)] >= 0 else "wrist-"
+    return dict(bin=b, tilt_deg=round(tilt, 1), flip=flip, roll_deg=round(roll, 1), roll_bin=int(roll // 45) * 45)

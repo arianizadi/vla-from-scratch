@@ -198,7 +198,10 @@ def _worker(args):
     ) = args  # takeover: None, or this worker's policy server and the range the handover step K is drawn from
     env = PickupEnv(task, scenario=scenario, leaf_fix=leaf_fix, park_reset=park_reset)
     env.swap_positions = swap_positions
-    expert = ScriptedExpert(env, seed=worker_id, reactive=disturb_prob > 0 or drift_prob > 0, side=side, settle=settle)
+    settle, diverse = settle if isinstance(settle, tuple) else (settle, False)
+    expert = ScriptedExpert(
+        env, seed=worker_id, reactive=disturb_prob > 0 or drift_prob > 0, side=side, settle=settle, diverse=diverse
+    )
     writer = NoteWriter(env) if env.reason else None
     if writer is None and env.plant_task and (subgoal_column or any(s.changes_task for s in env.scenarios)):
         writer = SubgoalWriter(env)  # a situation (or --subgoal_column): the sub-goal column alone
@@ -514,6 +517,12 @@ def main():
         "so the data holds no example of a correction.",
     )
     ap.add_argument(
+        "--diverse_approach",
+        action="store_true",
+        help="the expert takes every approach the arm can make (ScriptedExpert diverse): grips planned from the "
+        "candidates in a random order, picks with the hand tilted, turned and the wrist either way",
+    )
+    ap.add_argument(
         "--drift_prob",
         type=float,
         default=0.0,
@@ -738,7 +747,7 @@ def main():
                 (args.action_noise, args.action_noise_quiet_cm / 100),
                 args.subgoal_column,
                 args.clear_start,
-                args.expert_settle,
+                (args.expert_settle, args.diverse_approach),
             )
             chunks = [
                 (args.task, jobs[i :: args.workers], str(out), i, *extra, _takeover(args, i), args.swap_positions)
@@ -851,6 +860,7 @@ def main():
         drifting_episodes=sum(r["disturbed"] == "drift" for r in kept[len(included) :]),
         expert_side=args.expert_side,
         **({"expert_settle": True} if args.expert_settle else {}),
+        **({"diverse_approach": True} if args.diverse_approach else {}),
         tail_steps=args.tail_steps,
         **({"scenario": args.scenario} if args.scenario else {}),
         **({"leaf_fix": True} if args.leaf_fix else {}),

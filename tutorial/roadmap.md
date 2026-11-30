@@ -205,6 +205,21 @@ in words, and the instruction has one job: to say which object. Two kinds of wor
       action ignores is a narration.
 - [ ] The cost: latency per chunk with and without the text, and success at the same budget.
 
+## Phase 8: the AR4  (started 2026-11-29)
+
+The policy is to run on a real Annin AR4 MK3 with its two-jaw servo gripper. The simulation trains for it now
+(lab notebook, "Moving to the AR4"; training-pipeline.md, section 8, what the port needed).
+
+- [x] The arm pluggable: `PICKUP_ARM` and `PICKUP_ARM_XML` (`sim/pickup/robot.py`); joints, limits, home, gripper and
+      tool frame from the model; 7-D actions for the AR4. The Panda still loads.
+- [x] `AR4Arm` (`sim/pickup/arm.py`): six-joint IK with honest reach (multi-start, wrist flips, joint 6's limits),
+      the arm's real collision shapes and its own self-clearance, a joint-speed cap, joint-space moves.
+- [x] Grips instead of cuts: both pads on the target inside its grip zone, the error from the intended point in mm.
+- [ ] The scripted expert at 90% or more on every task and full-3D-reach situation (status in the notebook).
+- [ ] The recipe re-measured on the AR4: pick-ups first (running), then `prune` with DART data from the start.
+- [ ] Before the real arm: the real cameras' poses in the model (the simulated front camera's pose is a guess), the
+      real gripper's speed and pad length, and the gap between rendered and real images.
+
 ## Framework fixes ledger
 
 Problems found in VLA Foundry (or in our own code) while doing this, and their state here.
@@ -244,3 +259,4 @@ Problems found in VLA Foundry (or in our own code) while doing this, and their s
 - One of the machines used was unreliable; long runs died or hung and were resumed automatically.
   Important results are re-run.
 - Everything is simulation with rendered images; nothing here has touched a real camera yet.
+- From 2026-11-29 the arm is the AR4 (Phase 8); every number before that is the Panda's.

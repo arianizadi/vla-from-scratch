@@ -48,7 +48,8 @@ def robot_contacts(env):
 
 
 def run(job):
-    task, scenario, seeds, random_start, settle, debug, sheet = job
+    task, scenario, seeds, random_start, settle, debug, sheet, *rest = job
+    diverse = bool(rest and rest[0])
     from .env import PickupEnv
     from .expert import ScriptedExpert
     from .expert import random_start as draw_start
@@ -57,7 +58,7 @@ def run(job):
     out = []
     for seed in seeds:
         obs = env.reset(seed)
-        expert = ScriptedExpert(env, seed=seed, settle=settle)
+        expert = ScriptedExpert(env, seed=seed, settle=settle, diverse=diverse)
         yaw = 0.0
         if random_start:
             obs, yaw = draw_start(env, expert, seed)
@@ -99,6 +100,7 @@ def run(job):
             why = "out of time"
         out.append(
             dict(
+                closes=list(env.closes),
                 seed=seed,
                 success=bool(info.get("success")),
                 why=why,
@@ -110,6 +112,35 @@ def run(job):
             )
         )
     env.close()
+    return out
+
+
+def approach_summary(episodes):
+    """Per approach bin (env.approach: top, tilted, side, below; the wrist's branch; the jaws' roll in 45-degree bins):
+    on the plant, the closes of the jaws in the bin and the grips made in it, with the grips' error; on a pick, the
+    episodes whose last close was in the bin and how many of them were solved."""
+    out = {}
+    for key in ("bin", "flip", "roll_bin"):
+        table = {}
+        for e in episodes:
+            if e["targets"] > 1 or e["grips"]:  # the plant: grips and closes
+                for c in e["closes"]:
+                    t = table.setdefault(str(c[key]), dict(closes=0, grips=0, errors=[]))
+                    t["closes"] += 1
+                for g in e["grips"]:
+                    t = table.setdefault(str(g[key]), dict(closes=0, grips=0, errors=[]))
+                    t["grips"] += 1
+                    t["errors"].append(abs(g["z_mm"]) + 0 * g["lat_mm"])
+            elif e["closes"]:
+                c = e["closes"][-1]
+                t = table.setdefault(str(c[key]), dict(episodes=0, solved=0))
+                t["episodes"] += 1
+                t["solved"] += int(e["success"])
+        for t in table.values():
+            if "errors" in t:
+                err = t.pop("errors")
+                t["height_err_mm_median"] = round(float(np.median(err)), 2) if err else None
+        out[key] = dict(sorted(table.items()))
     return out
 
 
@@ -133,6 +164,8 @@ def summary(episodes):
 
         out["grips"] = len(grips)
         out["grip_error_mm"] = {k: st(k) for k in ("error_mm", "along_mm", "z_mm", "lat_mm", "depth_mm", "jaws_mm")}
+    if any(e.get("closes") for e in episodes):
+        out["approach"] = approach_summary(episodes)
     return out
 
 
@@ -144,6 +177,7 @@ def main():
     ap.add_argument("--seed_start", type=int, default=0)
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--home_start", action="store_true", help="start at the home pose, not a random start")
+    ap.add_argument("--diverse", action="store_true", help="every approach the arm can make (ScriptedExpert diverse)")
     ap.add_argument("--no_settle", action="store_true", help="close the jaws as the hand arrives (no settling)")
     ap.add_argument("--debug", type=int, default=None, help="print the expert's progress on this seed")
     ap.add_argument("--sheet", default=None, help="with --debug: save that episode's frames here")
@@ -152,7 +186,8 @@ def main():
     seeds = list(range(args.seed_start, args.seed_start + args.episodes))
     chunks = [seeds[i :: args.workers] for i in range(args.workers) if seeds[i :: args.workers]]
     jobs = [
-        (args.task, args.scenario, c, not args.home_start, not args.no_settle, args.debug, args.sheet) for c in chunks
+        (args.task, args.scenario, c, not args.home_start, not args.no_settle, args.debug, args.sheet, args.diverse)
+        for c in chunks
     ]
     t0 = time.time()
     if len(jobs) == 1:
@@ -161,7 +196,7 @@ def main():
         with mp.get_context("spawn").Pool(len(jobs)) as pool:
             results = pool.map(run, jobs)
     episodes = sorted((e for r in results for e in r), key=lambda e: e["seed"])
-    s = dict(task=args.task, scenario=args.scenario, seconds=round(time.time() - t0, 1), **summary(episodes))
+    s = dict(task=args.task, scenario=args.scenario, diverse=args.diverse, seconds=round(time.time() - t0, 1), **summary(episodes))
     print(json.dumps(s, indent=1))
     if args.out:
         with open(args.out, "w") as f:

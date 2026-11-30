@@ -347,6 +347,23 @@ def grip_errors_summary(episodes) -> dict | None:
     )
 
 
+def _approach_summary(episodes, plant):
+    """Per approach bin (env.approach), as expert_check.py reports the expert: on the plant the closes and the grips
+    made in each bin; on a pick the episodes whose last close was in the bin and how many were solved."""
+    from .expert_check import approach_summary
+
+    eps = [
+        dict(
+            targets=2 if plant else 1,
+            grips=e.get("grip_errors", []) if plant else [],
+            closes=e.get("closes", []),
+            success=e["success"],
+        )
+        for e in episodes
+    ]
+    return approach_summary(eps) if any(e["closes"] for e in eps) else None
+
+
 def swap_shoot(env, seed):
     """For the test that the text matters: a shoot the instruction does not mean, chosen per seed."""
     others = [n for n in env.active if n not in env.targets]
@@ -1167,6 +1184,7 @@ def main():
                 # v3: where the jaws were at each cut; --swap_target: the shoot the situation meant before the swap
                 **(dict(cut_places=cut_places) if v3 else {}),
                 **(dict(grip_errors=grip_errors) if env.plant_task else {}),
+                closes=list(env.closes),  # how the hand came at what it closed on (env.approach), every close
                 **(dict(swapped_from=swapped_from) if swapped_from is not None else {}),
                 # architecture v2: what the slow level decided, and how its memory compared with the simulator
                 **(dict(v2=slow.record(info)) if slow is not None else {}),
@@ -1243,6 +1261,7 @@ def main():
         per_target={t: dict(successes=s, episodes=m, success_rate=s / m) for t, (s, m) in sorted(per_target.items())},
         grasp=summarize(episodes),
         **({"grip_errors": grip_errors_summary(episodes)} if env.plant_task else {}),
+        approach=_approach_summary(episodes, env.plant_task),
         inference_latency_ms=dict(
             mean=1000 * float(np.mean(latencies)),
             p50=1000 * float(np.percentile(latencies, 50)),

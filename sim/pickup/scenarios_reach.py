@@ -113,7 +113,7 @@ def stem_clear_of_jaws(env):
 DRAW_SLACK = 0.003  # metres of clearance a draw asks for beyond what the expert's own plan needs
 
 
-def plan_cut(env, name, start=None, cut_s=CUT_S, legacy=True, kinds=None, slack=0.0):
+def plan_cut(env, name, start=None, cut_s=CUT_S, legacy=True, kinds=None, slack=0.0, rng=None):
     """The arm's way in to a cut of shoot `name` with the plant as it is now, from `start` (set-point position,
     orientation, joints; default the arm's canonical start), or None (arm.PandaArm.plan_cut). With `legacy` the
     existing expert's level orientations are tried first (the one pointing less outward first, as it prefers)."""
@@ -136,6 +136,7 @@ def plan_cut(env, name, start=None, cut_s=CUT_S, legacy=True, kinds=None, slack=
         kinds=kinds,
         pose_ok=stem_clear_of_jaws(env),
         slack=slack,
+        rng=rng,
     )
 
 

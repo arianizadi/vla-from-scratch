@@ -399,8 +399,12 @@ class Arm:
         kinds=None,
         pose_ok=None,
         slack=0.0,
+        rng=None,
     ):
-        """A reachable, collision-free way to cut the segment from `a` along unit `d` at one of the distances `cut_s`
+        """(`rng`: the candidates in a random order drawn from it, so that the plan is any of the ways in, not the
+        first in the fixed order: the expert's broad approaches, ScriptedExpert(diverse=True).)
+
+        A reachable, collision-free way to cut the segment from `a` along unit `d` at one of the distances `cut_s`
         (metres along it), keeping MARGIN from `obstacles`, or None. `start` = (position, orientation, joints) of the
         set-point the expert starts from. The way in, as the expert takes it (expert.ScriptedExpert._plan_reach): back
         to the lane's plane (x = lane_x, in front of the plant) at the start's height without turning, along the lane
@@ -423,6 +427,8 @@ class Arm:
             cands = [c for c in cands if c[0] in kinds]
         if self.FLIP:  # the jaws are alike: each orientation also half a turn about the tool axis (the wrist's limits)
             cands = [c for k, p, s_, R in cands for c in ((k, p, s_, R), (k, p, s_, R @ np.diag([-1.0, -1.0, 1.0])))]
+        if rng is not None:
+            cands = [cands[i] for i in rng.permutation(len(cands))]
         tried = 0
         for kind, phi, psi, R in cands:
             if abs(d @ R[:, 1]) > np.cos(np.radians(CROSS_MAX)):

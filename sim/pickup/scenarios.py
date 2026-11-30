@@ -1555,3 +1555,8 @@ def parse(spec) -> list[Scenario]:
     if sum(s.changes_task for s in out) > 1:
         raise ValueError(f"these scenarios change the task in ways that cannot be combined: {spec}")
     return sorted(out, key=lambda s: s.priority)
+
+# The pick-up situations that force the hand off straight down (scenarios_pick.py: raised, blocked_top), likewise.
+from . import scenarios_pick as _pick  # noqa: E402
+
+_pick.register()

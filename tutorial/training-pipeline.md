@@ -3,8 +3,8 @@
 How to train a good vision-language-action policy, written down from what this repository measured: the training
 lessons, the architectures that came out of them (the fast policy on a frozen encoder, architecture v2, architecture
 v3), each with its training recipe and its failure modes, the pipeline stage by stage with commands, costs and the
-rules we decide by, and what did not work. The arm here is a simulated 7-joint arm with a parallel gripper in MuJoCo;
-section 8 says, briefly, what changes for another arm.
+rules we decide by, and what did not work. The arm was a simulated 7-joint Franka Panda with a parallel gripper in MuJoCo
+until the AR4 port; section 8 says what changed for the Annin AR4, and where a number below is the Panda's.
 
 Every number is from [lab-notebook.md](lab-notebook.md), cited by the keys below. Where this file and the notebook
 disagree, the notebook is right. Two machines are named as the notebook names them: machine A (one GPU) and machine
@@ -33,6 +33,7 @@ rendered images; nothing here has touched a real camera.
 | [CUT] | [The cut, diagnosed](lab-notebook.md#the-cut-diagnosed-where-the-fast-levels-8-mm-come-from) |
 | [DART8K] | [The cut: corrective demonstrations as most of the data, from the start](lab-notebook.md#the-cut-corrective-demonstrations-as-most-of-the-data-from-the-start-dart8k) |
 | [REACH3D] | [Full 3D reach: no turntable, heights, pitched shoots](lab-notebook.md#full-3d-reach-no-turntable-heights-pitched-shoots) |
+| [AR4] | [Moving to the AR4](lab-notebook.md#moving-to-the-ar4) |
 | [OPS] | [Throughput](lab-notebook.md#throughput), [Operations](lab-notebook.md#operations) (including the pipeline timings and disk), [Bugs](lab-notebook.md#bugs-found-and-fixed) |
 
 ## 1. What to train today
@@ -565,31 +566,37 @@ Each line is something we tried, with its number, so that nobody repeats it with
 - **Every run says what it is for** (`PICKUP_ABOUT`, written next to the run) and every launch, finish, card and
   cleanup is one line in a launches log with the git commit it ran from.
 
-## 8. Arm-specific and portable, for a later port
+## 8. Moving to another arm: what the AR4 port needed
 
-| Must change for a new arm | Where it lives here |
-|---|---|
-| Action space and limits: 8-D absolute joint targets (7 joints, gripper 1 open / 0 closed) at 20 Hz | `sim/pickup/env.py`; the configs' action fields; normalisation is recomputed per dataset (`stats.json`) |
-| Kinematics and IK: random starts, the expert's moves, the home pose, the clear-start rule, the gate's and the reset's geometry | `sim/pickup/expert.py` (`random_start`), `slow_level.py`, `eval.py` |
-| The scripted expert, and its precision (the floor) | `sim/pickup/expert.py` |
-| Camera mounts and calibration: front and wrist at 224 px, the plant crop cut from the front camera; the camera looks' offsets | `env.py`, `scene.PlantCrop`, `scenarios.py` |
-| The MuJoCo model and contact settings (stiff contacts, `o_solref` 0.004 s) | `sim/pickup/assets/`, `env.py` (lab notebook, "Toward flower trimming", "Physics change") |
-| Gripper and cut mechanics (jaws shut on a shoot 2 to 5 cm out for 3 control steps), grasp tolerance | `env.py` [S6]; measure tolerance again ([lab notebook](lab-notebook.md#grasp-tolerance)) |
-| Reach round the plant: the gripper's frame and jaws, the candidate wrist orientations for a cut, joint limits, the arm's collision shapes, the check of a way in, settling before the jaws close | `sim/pickup/arm.py` (`PandaArm`); the full-3D-reach situations (`scenarios_reach.py`) ask it only `plan_cut` [REACH3D] |
+The simulation now trains for an Annin AR4 MK3 with its two-jaw servo gripper (lab notebook, "Moving to the AR4" [AR4]).
+The table is what had to change, in the order it was found; everything else carried over unchanged.
 
-**Carries over**: the data recipe (random starts, recoveries, tail of 10, the 1 s frame, 2000 to 4000 demonstrations,
-20M samples); paired re-rendering (needs a simulator that replays bit for bit); the frozen encoder and the fast
-policy's training recipe; the report card, seed ranges and decision rules; the reasoning layer (memory, program
-language, writer and its LoRA recipe, WorldPlan, runner); the eyes' training scheme (labels from the simulator, then
-the policy's own rollouts); the hygiene above.
+| Needed | What, and how it showed | Where |
+|---|---|---|
+| The arm chosen per process | `PICKUP_ARM` (`ar4`, default, or `panda`) and `PICKUP_ARM_XML` (default: the public AR4 stand-in transcribed from the MIT ROS description; for the real arm, its calibrated model, kept private). Joint names, limits, the home pose (a keyframe `home`), the gripper's travel and which end is open are read from the model, never copied into code | `sim/pickup/robot.py` |
+| Action and state size | 7-D for the AR4 (6 joint targets, then the gripper 1 = open, 0 = shut; the model's own gripper control runs the other way and is mapped), 8-D for the Panda; every `[:7]`, `[7]` and `255` went | `env.py`, `collect.py`, `eval.py`; the configs read the size from the shards |
+| The tool frame | a `grip` site at the model's `tcp`, turned so its y axis is the jaw joint's axis: the expert and the checks keep "y closes" | `robot.py` |
+| Integration | the AR4's stiff, strongly damped servos chatter at the force limit under explicit integration at 2 ms and the hand sags 11 mm; implicit-in-velocity integration is stable [AR4] | `robot.load_spec` |
+| A gripper that does not tunnel | an unlimited servo slams the light jaws shut in milliseconds, through a 6 mm shoot; the servo's control is rate-limited to a full stroke in 0.4 s (assumed) [AR4] | `robot.Robot.gripper_ctrl_rate`, `env.step` |
+| Lifting speed | small objects crept down the 6 mm pads under implicit integration when lifted at 16 cm/s and not at 8; the AR4's expert lifts at 6 cm/s [AR4] | `expert.LIFT_SPEED_AR4` |
+| Six joints, not seven | no redundancy: no posture bias, the IK seeded from the home posture turned on joint 1 toward the target (from the side-pointing home it folded the arm over its shoulder), multi-start with the wrist flipped when it does not converge inside the limits, the forearm's roll five times as costly as the wrist's, and the jaws tried either way round against joint 6's 325-degree range [AR4] | `arm.AR4Arm` |
+| The arm's own shapes | the real arm's wrist camera hangs on a bracket far out to one side; it hit the arm's first link and the plant. The planner checks every link from the forearm out, the camera mount included, against the plant and against the arm itself, and orients "pointing down" with the bracket across the table [AR4] | `arm.Arm.clearance`, `_self_pairs` |
+| Joint speed | the real controller caps joint speed; the expert keeps every joint under 1.2 rad/s, and the planner simulates the same cap; turns are joint-space moves (a straight line through the joints), the approach a straight line [AR4] | `arm.JOINT_SPEED`, `JOINT_MOVE` |
+| The scene | scaled by 0.7 to 0.9 the AR4 found a way in to almost no shoot (0 grips in 32 `prune` episodes): the plant was sized for a hand as large as the AR4's with its camera. The scene keeps its size and moves 10 cm toward the robot; the objects to pick are scaled by 0.45 to fit the 28 mm jaws [AR4] | `env.SHIFT`, `env.OBJECT_SCALE` |
+| The test | grips, not cuts: the gripper commanded shut on the target, the target between the jaws inside its grip zone, both pads touching it, for 3 steps; every grip records its error from the intended point in mm. A shoot gripped is pinched off, so pruning still shows its progress [AR4] | `env._segment_held`, `env.grip_error` |
+| The expert | grips planned by the arm's planner with its real shapes (from where the hand is, else from the canonical start), any shoot it has a way in to taken first, the plate turned 30 to 60 degrees when no way in exists, a waypoint not reached in 150 steps planned again; episodes half as long again [AR4] | `expert.py` |
 
-**Porting checklist.** (1) Model the arm, its gripper and cameras in MuJoCo and audit every contact. (2) Write the
-expert and its IK; get it to 90% or more through `eval.py --expert`, and measure its precision and the task's
-tolerance. (3) Set the action fields and limits in the env and configs. (4) Check that a collected episode replays bit
-for bit (`rerender.py` refuses otherwise). (5) Collect 2000 demonstrations with random starts and a tail, re-render,
-train the frozen-encoder policy for 20M, two seeds, report card. (6) For the reasoning stack, redefine the part
-records for the new scene, collect perception frames, train the eyes, then the closed loop in the order of section
-4.9. (7) Before a real camera: the gap between rendered and real images is not measured here.
+**Carries over unchanged**: the data recipe (random starts, tail of 10, DART-style noise, the 1 s frame), paired
+re-rendering (it replays the AR4's episodes bit for bit and refuses a collection made with another model file),
+the frozen encoder and the policy's training recipe, the report card, seed ranges and decision rules, the hygiene.
+
+**Porting checklist**, as it went for the AR4. (1) Put the arm's model behind `robot.py`'s interface (joint and
+actuator names, pads, `tcp`, `wrist` camera, `home` keyframe) and check that its servos track a held pose and its
+gripper closes on a thin stem without passing through it. (2) Write the arm's class in `arm.py` and run
+`expert_check.py` on every task and situation until the expert solves 90% or more; read every failure's trace
+(`--debug`): the failures were physics, IK branches and the arm's own shapes far more often than plans. (3) Collect,
+re-render, preprocess and train as before. (4) Before the real arm: the gap between rendered and real images, the
+real cameras' poses and the real gripper's speed and pads are not measured here.
 
 ## 9. One command: `pipeline.sh`
 
