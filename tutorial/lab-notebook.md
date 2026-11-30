@@ -3091,6 +3091,15 @@ to 09:40 UTC, `vfs-ar4-b828fda`, 21 mm pads), but every reach-situation collecti
 `blocked`, clean and DART) stopped with "no shoot of the layout the arm can cut in 400 draws": one layout without a
 plan stops the whole collection. Being diagnosed (the 6 mm against the 21 mm pads on the same layouts).
 
+**Transparent huge pages: no gain for training here.** The path-tracing work found the kernel compacting memory at
+every huge-page fault (Blender 93% of its CPU time in the kernel) and a no-sudo fix: run the process tree with
+`prctl(PR_SET_THP_DISABLE)` (a wrapper, inherited by children). Measured for training on machine B: the same 40k-sample
+DINOv2 run on the pick-camera data on one shared GPU, plain, under the wrapper, and plain again: 43.7, 47.0 and 54.0
+samples/s (data time 0.46, 0.42, 0.36 s per batch). The difference is inside the run-to-run spread of the loaded machine.
+The machine runs huge pages in `madvise` mode, and none of the 40 training and loader processes held a huge page
+(AnonHugePages 0 MB), though they spend 32% of their CPU time in the kernel: whatever that is, it is not huge-page
+faults. The wrapper is not adopted for training; it stays for Blender.
+
 **The data's code, committed.** The pick-camera sets (`ar4_pick_target_2k_rs_tail10_pc`, `..._dart02_pc`) were drawn
 from `ec5b7fb` with uncommitted changes (the pick camera fixed in `env.py`, `rerender.py --from_actions`); main does
 not replay those collections (the expert and the arm changed after `ec5b7fb`; seed 129 leaves its recording). That
