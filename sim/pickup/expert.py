@@ -101,6 +101,22 @@ HAND_POINTS = np.array(
 )
 
 
+class _WaypointKey:
+    """A waypoint of a plan: the plan's list itself (held, so that a new plan can never be taken for it, as a reused
+    id() could: that made the expert's choices depend on memory addresses, and a collection would not replay) and the
+    waypoint's index."""
+
+    __slots__ = ("plan", "wp")
+
+    def __init__(self, plan, wp):
+        self.plan, self.wp = plan, wp
+
+    def __eq__(self, other):
+        return isinstance(other, _WaypointKey) and other.plan is self.plan and other.wp == self.wp
+
+    __hash__ = None
+
+
 class ScriptedExpert:
     """`reactive=False`: one plan per episode, made at reset. `reactive=True`: the expert also watches
     the named object. When it has moved a little (up to TRACK_LIMIT, as a drifting target does between
@@ -317,8 +333,8 @@ class ScriptedExpert:
         from the joints as they are. The gripper command is the waypoint's."""
         env = self.env
         lead_max = LEAD_MAX if lead_max is None else lead_max
-        key = (id(self.waypoints), self.wp)
-        if getattr(self, "_label_key", None) != key:  # a new waypoint: its line starts where the set-point is
+        key = _WaypointKey(self.waypoints, self.wp)
+        if key != getattr(self, "_label_key", None):  # a new waypoint: its line starts where the set-point is
             self._label_key, self._seg_start = key, self.des_pos.copy()
         target, _grip, speed, *_ = self.waypoints[self.wp]
         if speed != JOINT_MOVE and speed > 0:
@@ -817,8 +833,8 @@ class ScriptedExpert:
             self._resolve_flip()
             # the AR4 on the plant: a waypoint not reached in STUCK_STEPS (the arm held back by something its plan did
             # not foresee) is given up, and the next step planned from where the arm is
-            key = (id(self.waypoints), self.wp)
-            self._wp_age = self._wp_age + 1 if getattr(self, "_age_key", None) == key else 0
+            key = _WaypointKey(self.waypoints, self.wp)
+            self._wp_age = self._wp_age + 1 if key == getattr(self, "_age_key", None) else 0
             self._age_key = key
             if self._wp_age > STUCK_STEPS and self.dwell == 0:
                 if env.plant_task:
@@ -881,8 +897,8 @@ class ScriptedExpert:
         pose's joints (arm.Arm.joint_goal, found when the waypoint begins), the one with the furthest to go at the arm's
         JOINT_SPEED; the set-point follows the joints. A pose with no joints that reach it is skipped."""
         env = self.env
-        key = (id(self.waypoints), self.wp)
-        if getattr(self, "_joint_key", None) != key:
+        key = _WaypointKey(self.waypoints, self.wp)
+        if key != getattr(self, "_joint_key", None):
             self._joint_key = key
             self._joint_goal = self.arm.joint_goal(self.q_cmd, target, R_target)
         if self._joint_goal is None:
@@ -905,8 +921,8 @@ class ScriptedExpert:
         """An arm whose wrist cannot turn a full turn (the AR4: FLIP): on starting a waypoint with an orientation, take
         it with the jaws either way round (they are alike), whichever the arm reaches there from its joints now, with
         the least joint travel; the waypoint's later ones with the same orientation follow it."""
-        key = (id(self.waypoints), self.wp)
-        if getattr(self, "_flip_key", None) == key or getattr(self, "_planned", None) is self.waypoints:
+        key = _WaypointKey(self.waypoints, self.wp)
+        if key == getattr(self, "_flip_key", None) or getattr(self, "_planned", None) is self.waypoints:
             return  # (a planned grip's orientations are the planner's, checked for collisions as they are)
         self._flip_key = key
         target, grip, speed, dwell, *rest = self.waypoints[self.wp]

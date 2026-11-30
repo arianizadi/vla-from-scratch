@@ -80,9 +80,10 @@ class Replayer:
         self.expert = ScriptedExpert(self.env, seed=0)  # for random_start's inverse kinematics only
         self.looks: dict[str, PickupEnv] = {}
 
-    def trajectory(self, seed, states, actions):
+    def trajectory(self, seed, states, actions, noise=None, tail=0):
         """Replay; returns the simulator's state at every frame (what a look needs to draw it). Raises if a recorded
-        state is not reproduced exactly."""
+        state is not reproduced exactly. `noise` (collect.ActionNoise drawn again from the seed): the commands executed
+        are the recorded ones with it, but for the last `tail` frames (the tail holds the last command executed)."""
         env = self.env
         env.reset(seed=seed)
         if self.random_start:
@@ -92,7 +93,7 @@ class Replayer:
             if not np.array_equal(env.state(), states[t]):
                 raise RuntimeError(f"seed {seed}: the replay left the recorded states at frame {t}")
             frames.append(self.frame())
-            env.step(action)
+            env.step(noise.apply(action, env) if noise is not None and t < len(actions) - tail else action)
         return frames
 
     def frame(self):
@@ -362,6 +363,32 @@ def _dagger_job(args):
     return results
 
 
+def _actions_job(args):
+    """--from_actions: each episode replayed from its layout and start with the commands the expert recorded (and the
+    DART noise collect.py added, drawn again from the seed), its states checked at every frame, in any order (the
+    collection was made with --park_reset, so an episode does not depend on the ones before). The expert is not run
+    again: a collection replays even where the expert's own choices would not repeat."""
+    from .collect import ActionNoise
+
+    src, out, info, entries, copies, looks, image_size = args
+    global _REPLAYER
+    _REPLAYER = Replayer(info, image_size)
+    LOOK_ORDER.update(info.get("_look_order") or {})
+    sigma, quiet = float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100
+    tail = int(info.get("tail_steps", 0))
+    results = []
+    for entry in entries:
+        index, seed = entry["episode_index"], entry["seed"]
+        path = Path(src) / "data" / "chunk-000" / f"episode_{index:06d}.parquet"
+        table = recorded_columns(path)
+        states = np.array(table["state"].to_pylist(), dtype=np.float32)
+        actions = np.array(table["action"].to_pylist(), dtype=np.float32)
+        noise = ActionNoise(seed, sigma, quiet) if sigma > 0 else None
+        frames = _REPLAYER.trajectory(seed, states, actions, noise=noise, tail=tail)
+        results += _render_copies(index, entry, seed, frames, table, out, copies, looks)
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True, help="a dataset written by collect.py")
@@ -371,6 +398,12 @@ def main():
     ap.add_argument("--include_source", action="store_true", help="the source episodes come first, unchanged")
     ap.add_argument("--episodes", type=int, default=None, help="only the first N source episodes (for checks)")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument(
+        "--from_actions",
+        action="store_true",
+        help="replay every episode from its recorded commands (and its DART noise) instead of running the expert again "
+        "(needs a collection made with --park_reset)",
+    )
     ap.add_argument(
         "--collect_workers",
         type=int,
@@ -418,7 +451,14 @@ def main():
     by_seed = {e["seed"]: e for e in entries}
     first = args.collect_seed if args.collect_seed is not None else int(info.get("seed") or 0)
     dagger = bool((info.get("takeover") or {}).get("dagger"))
-    if dagger:  # replayed from the commands executed, in any order (_dagger_job)
+    if args.from_actions and not dagger:
+        assert info.get("park_reset") and not info.get("hold_steps") and not info.get("disturb_prob")
+        job = _actions_job
+        jobs = [
+            (str(src), str(out), info, entries[i :: args.workers * 4], args.copies, args.looks, args.image_size)
+            for i in range(min(len(entries), args.workers * 4))
+        ]
+    elif dagger:  # replayed from the commands executed, in any order (_dagger_job)
         job = _dagger_job
         jobs = [
             (str(src), str(out), info, entries[i :: args.workers * 4], args.copies, args.looks, args.image_size)
