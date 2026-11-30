@@ -34,6 +34,7 @@ rendered images; nothing here has touched a real camera.
 | [DART8K] | [The cut: corrective demonstrations as most of the data, from the start](lab-notebook.md#the-cut-corrective-demonstrations-as-most-of-the-data-from-the-start-dart8k) |
 | [REACH3D] | [Full 3D reach: no turntable, heights, pitched shoots](lab-notebook.md#full-3d-reach-no-turntable-heights-pitched-shoots) |
 | [AR4] | [Moving to the AR4](lab-notebook.md#moving-to-the-ar4) |
+| [AR4-PICK] | [The AR4 pick phase, closed](lab-notebook.md#the-ar4-pick-phase-closed) |
 | [OPS] | [Throughput](lab-notebook.md#throughput), [Operations](lab-notebook.md#operations) (including the pipeline timings and disk), [Bugs](lab-notebook.md#bugs-found-and-fixed) |
 
 ## 1. What to train today
@@ -617,6 +618,29 @@ gripper closes on a thin stem without passing through it. (2) Write the arm's cl
 (`--debug`): the failures were physics, IK branches and the arm's own shapes far more often than plans. (3) Collect,
 re-render, preprocess and train as before. (4) Before the real arm: the gap between rendered and real images, the
 real cameras' poses and the real gripper's speed and pads are not measured here.
+
+**The recipe on the AR4: `pick_target`** (5M samples, 50 test episodes per checkpoint unless said, layouts from seed
+1,000,000) [AR4-PICK]:
+
+| Run | ckpt 5 | best of 11 (50 ep.) | final (50 ep.) | final, 100 ep. |
+|---|---|---|---|---|
+| far camera, DINOv2 DART s42 | 12 | 32 (ckpt 8) | 19 | |
+| far camera, DINOv3 DART s44 | 12 | 19 (ckpt 9) | 14 | |
+| pick camera, DINOv2 DART s42 | 32 | 37 (ckpt 8) | 35 | 75 |
+| pick camera, DINOv2 DART s43 | 14 | 31 (ckpt 8) | 28 | |
+| pick camera, DINOv2 no DART s42 | 20 | 30 (ckpt 9) | 27 | 55 (ckpt 9) |
+| pick camera, DINOv3 DART s42 | 19 | 36 (ckpt 9) | 31 | 55 |
+| pick camera, DINOv3 no DART s42 | 8 | 25 (ckpt 9) | 19 | 33 |
+
+What it says: (1) the camera near the objects is the larger change (objects 5.8 instead of 4.0 pixels wide): best runs
+75/100 against 19 to 25/50 at the end; (2) DART helps at seed 42 for both encoders (DINOv2 75 against 55 of 100,
+DINOv3 55 against 33), one seed each, so not settled; (3) DINOv2 beats DINOv3 here at the same seed (75 against 55);
+(4) seeds spread widely (DINOv2 DART 35 against 28 of 50 at the end, 32 against 14 at checkpoint 5); (5) a checkpoint's
+50-episode rate moves by 0 to 12 (median 4) when the same 50 layouts are run again, so picking the best checkpoint
+on its own test episodes overstates it (DINOv3 no DART: 25 at checkpoint 9, 13 when run again): pick on validation
+layouts (seeds 3,000,000) and report 100 episodes. The held-out loss falls with the training loss for the DART runs
+and flattens near 0.031 (no overfitting); without DART it bottoms at checkpoint 4 and rises by a third while the
+training loss halves, though success still rises to checkpoint 8 or 9.
 
 ## 9. One command: `pipeline.sh`
 

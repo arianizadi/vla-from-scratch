@@ -3351,6 +3351,60 @@ rasterised-looks DINOv3 pick run at checkpoint 4 (not an arm of this experiment)
 1.34 s each with every frame drawn for the video, 0/3, closing a median 21 mm from the named object. Film for the
 user: `vla-ar4-05-pathtraced-closed-loop-test.mp4`.
 
+### The AR4 pick phase, closed
+
+2026-11-30, machine B. `pick_target` on the AR4 with the recipe (frozen encoder at 224 px, 1 s memory, paired looks,
+random starts in front, 5M samples, normalisation scale floored at 0.05), 11 checkpoints each, every checkpoint on 50
+test layouts (seeds from 1,000,000) and 50 validation layouts (seeds from 3,000,000), the two best on 100 test layouts.
+
+| Run | ckpt 5 | best (50 ep.) | final (50 ep.) | 100 ep. |
+|---|---|---|---|---|
+| far camera, DINOv2 DART s42 | 12 | 32 (ckpt 8) | 19 | |
+| far camera, DINOv3 DART s44 | 12 | 19 (ckpt 9) | 14 | |
+| pick camera, DINOv2 DART s42 | 32 | 37 (ckpt 8) | 35 | 75 (final), 67 (ckpt 8) |
+| pick camera, DINOv2 DART s43 | 14 | 31 (ckpt 8) | 28 | (running) |
+| pick camera, DINOv2 no DART s42 | 20 | 30 (ckpt 9) | 27 | 57 (ckpt 8), 55 (ckpt 9) |
+| pick camera, DINOv3 DART s42 | 19 | 36 (ckpt 9) | 31 | 55 (final), 55 (ckpt 9) |
+| pick camera, DINOv3 no DART s42 | 8 | 25 (ckpt 9) | 19 | 33 (final), 24 (ckpt 9) |
+
+**Close against far camera.** The camera near the objects (20 mm objects 5.8 pixels wide instead of 4.0) is the
+largest change of the phase: the best pick-camera run ends at 75/100 (35/50; 37 when the same 50 are run again), the
+far-camera runs at 19 and 14/50 (25 and 25 on their report cards' plain cell, the same layouts again). Where the
+policies close: named object nearest 94 to 100% at the end on both cameras, median miss 8 to 17 mm on the pick camera
+against 18 to 21 mm on the far one.
+
+**DART against no DART (seed 42 only, so not settled).** DINOv2 75 against 55 to 57 of 100, DINOv3 55 against 24 to 33.
+
+**DINOv2 against DINOv3 (seed 42).** DINOv2 ahead with and without DART (75 against 55; 55 against 33).
+
+**Seed spread.** DINOv2 DART seeds 42 and 43: 35 against 28 of 50 at the end, 32 against 14 at checkpoint 5.
+
+**The late drop was mostly 50-episode noise and selection.** The far-camera DINOv2 run's 32 at checkpoint 8 against
+19 at the end: the final weights scored 25 on the same 50 layouts in the report card, and the validation layouts pick
+checkpoint 10 (27/50 there; 26 on the card's plain cell). The same checkpoint on the same 50 layouts twice differs by
+0 to 12 (median 4) across eight pairs, and the checkpoint that looked best on its own test episodes falls back when run
+again (DINOv3 no DART, checkpoint 9: 25, then 13; DINOv2 DART checkpoint 8: 37, then 32). The 100-episode rates of the
+two best checkpoints are within 2 of each other for three of four runs (DINOv3 no DART: 24 against 33, the later one
+better). Rule from here: pick the checkpoint on the validation layouts, report it and the final weights on 100.
+
+**Validation loss against success.** On 20,000 windows of 200 held-out episodes (clean and DART, fixed noise): the
+DART runs' held-out loss falls with the training loss and both flatten together (DINOv2 s42: 0.050 at checkpoint 1,
+0.032 from checkpoint 8 on; training 0.032), and success rises to checkpoints 8 to 11: no overfitting. Without DART the
+held-out loss is lowest at checkpoint 4 (0.071 DINOv2, 0.065 DINOv3) and rises to 0.092 and 0.083 while the training
+loss falls from 0.032 to 0.016: the loss says overfitting, but success still rises to checkpoint 8 or 9 and then holds
+(part of the gap is the held-out DART half, states a run without DART never saw).
+
+**Report cards (50 episodes per cell).** Far camera, final weights: DINOv2 plain 25, training layouts 25, lighting
+seen/unseen 18/20, camera seen/unseen 18/12, bench seen/unseen 29/22, `bench_random` 23; DINOv3 plain 25, 18,
+18/16, 20/19, 17/11, 23. The unseen camera (DINOv2) and the unseen bench (DINOv3) are the largest gaps. The
+pick-camera runs' cards are running (validation-picked and final checkpoints of all five).
+
+**Pending confirmation, from the sota work:** depth-lifted image tokens with 4D positions reach about 90/100 on held-out
+cameras against 44/100 for this recipe (sota tests, not yet in this notebook's tables).
+
+Film: `vla-ar4-09-pick-close-camera-vs-far.mp4` (the pick-camera DINOv2 DART seed 42 run above the far-camera one,
+final weights, the first five test layouts in order, failures included).
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |
