@@ -140,6 +140,13 @@ class RoboticsDataParams(DataParams):
     # another look, the cameras <camera><twin_suffix> (e.g. front_twin), appended after the sample's own images in the
     # same order. A served policy is given its own images only.
     twin_suffix: str = field(default="")
+    # Counterfactual pairs (sim/pickup/counterfactual.py, equivariant counterfactual training): in training a sample of
+    # a pairs dataset also carries its counterpart, the same instruction in a scene that needs another action: the
+    # cameras <camera><pair_suffix> after the sample's own images, and the fields <action field><pair_suffix> and
+    # <proprioception field><pair_suffix>, normalised with the statistics of the fields they pair. Samples of other
+    # datasets have no counterpart and are unchanged; the diffusion policy's batch handler puts a pair's halves into one
+    # batch (models/batch_handlers.py, pair_batch). A served policy is given its own images only.
+    pair_suffix: str = field(default="")
 
     def __post_init__(self):
         try:

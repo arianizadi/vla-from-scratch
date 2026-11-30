@@ -512,6 +512,13 @@ def main():
         help="start every episode from a random gripper pose above the table instead of the home pose",
     )
     ap.add_argument(
+        "--swap_positions",
+        action="store_true",
+        help="pick tasks: in every layout the named object trades places with one of the others (PickupEnv."
+        "swap_positions), the instruction unchanged: the swapped-position split. With --seed_start 0 the layouts are "
+        "the training demonstrations' own, the named object where another stood in them",
+    )
+    ap.add_argument(
         "--swap_target",
         action="store_true",
         help="v3, on a situation that picks one shoot by its look (ties): the shoot to cut is another one, chosen per "
@@ -724,6 +731,7 @@ def main():
         park_reset=args.park_reset,
         image_size=args.image_size,
     )
+    env.swap_positions = args.swap_positions
     v3 = args.slow_level == "v3"
     assert not args.swap_target or (v3 and args.program == "gold"), "--swap_target is for --slow_level v3, gold"
     assert not (args.random_start and args.clear_start), "--random_start or --clear_start, not both"
@@ -1082,6 +1090,7 @@ def main():
                 seed=seed,
                 target=env.target,
                 instruction=env.instruction,
+                **({"swapped_with": env.swapped_with} if getattr(env, "swapped_with", None) else {}),
                 success=solved,
                 **(dict(rule_success=rule_success) if v3 else {}),
                 steps=env.steps,

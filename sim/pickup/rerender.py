@@ -73,7 +73,9 @@ class Replayer:
         self.park_reset = bool(info.get("park_reset"))
         self.random_start = bool(info.get("random_start"))
         self.settle = bool(info.get("expert_settle"))  # collect.py --expert_settle
+        self.swap = bool(info.get("swap_positions"))  # collect.py --swap_positions
         self.env = PickupEnv(self.task, leaf_fix=self.leaf_fix, park_reset=self.park_reset)
+        self.env.swap_positions = self.swap
         self.expert = ScriptedExpert(self.env, seed=0)  # for random_start's inverse kinematics only
         self.looks: dict[str, PickupEnv] = {}
 
@@ -111,6 +113,7 @@ class Replayer:
         --hold_steps; --action_noise and --action_noise_quiet_cm in metres): the commands executed are the expert's
         own with collect.py's DART noise drawn again from the seed, the actions recorded the expert's."""
         env = self.env = PickupEnv(self.task, leaf_fix=self.leaf_fix, park_reset=self.park_reset)
+        env.swap_positions = self.swap
         expert = ScriptedExpert(env, seed=worker_id, settle=self.settle)
         self.expert = expert
         budget = env.max_steps
@@ -268,12 +271,16 @@ def recorded_columns(path):
     return pq.read_table(path, columns=[n for n in names if n not in skip])
 
 
+LOOK_ORDER: dict[int, int] = {}  # --look_order_from: seed -> the episode index whose looks a seed's copies take
+
+
 def _render_copies(index, entry, seed, frames, table, out, copies, looks):
     results = []
+    turn = LOOK_ORDER.get(seed, index)  # the place in the rotation of looks (the episode's own index by default)
     for k in range(copies):
         images = None
         for shift in range(len(looks)):
-            spec = looks[(index + k + shift) % len(looks)]
+            spec = looks[(turn + k + shift) % len(looks)]
             for attempt in range(RETRIES):
                 scenario_seed = 10_000_000 + 1_000 * seed + 100 * k + attempt
                 images, variation = _REPLAYER.render(seed, scenario_seed, spec, frames)
@@ -314,6 +321,7 @@ def _chunk_job(args):
     src, out, info, worker_id, seeds, by_seed, copies, looks, image_size = args
     global _REPLAYER
     _REPLAYER = Replayer(info, image_size)
+    LOOK_ORDER.update(info.get("_look_order") or {})
     results = []
     noise = (float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100)
     run = _REPLAYER.collect_chunk(
@@ -340,6 +348,7 @@ def _dagger_job(args):
     src, out, info, entries, copies, looks, image_size = args
     global _REPLAYER
     _REPLAYER = Replayer(info, image_size)
+    LOOK_ORDER.update(info.get("_look_order") or {})
     results = []
     for entry in entries:
         index = entry["episode_index"]
@@ -380,6 +389,13 @@ def main():
         default=224,
         help="render the looks at this many pixels (square); with --looks plain, the plain scene at a new size",
     )
+    ap.add_argument(
+        "--look_order_from",
+        default=None,
+        help="another collection of the same seeds (counterfactual.py: the source of a collection made with "
+        "--swap_positions): each seed's copies take the looks, and the scenario seeds, that seed's copies took "
+        "there, so that a demonstration and its counterpart are drawn in the same look",
+    )
     args = ap.parse_args()
     if args.include_source and args.image_size != 224:
         ap.error("--include_source keeps the source's 224-pixel images: it cannot be mixed with another --image_size")
@@ -387,6 +403,11 @@ def main():
     src, out = Path(args.src), Path(args.out)
     info = json.loads((src / "meta" / "info.json").read_text())
     assert not info.get("scenario"), "re-render a dataset collected without scenarios"
+    if args.look_order_from:
+        other = Path(args.look_order_from) / "meta" / "episodes.jsonl"
+        info["_look_order"] = {
+            e["seed"]: e["episode_index"] for e in map(json.loads, other.read_text().splitlines())
+        }
     all_entries = [json.loads(line) for line in (src / "meta" / "episodes.jsonl").read_text().splitlines()]
     entries = all_entries[: args.episodes] if args.episodes else all_entries
     (out / "tmp").mkdir(parents=True, exist_ok=True)
@@ -468,6 +489,7 @@ def main():
         k: dict(v, shape=[args.image_size, args.image_size, *v["shape"][2:]]) if k in CAMERAS else v
         for k, v in info.get("features", {}).items()
     }
+    info.pop("_look_order", None)
     meta = dict(
         info,
         **(dict(features=features) if features else {}),
@@ -480,6 +502,7 @@ def main():
             looks=args.looks,
             source_included=bool(args.include_source),
             image_size=args.image_size,
+            **({"look_order_from": Path(args.look_order_from).name} if args.look_order_from else {}),
             episodes_by_look=counts,
             redrawn=sum(r["attempts"] > 1 for r in new),
         ),

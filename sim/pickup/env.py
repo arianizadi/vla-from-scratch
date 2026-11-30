@@ -159,9 +159,23 @@ def _scale_object(obj, k):
 
 # the objects to pick scaled to fit the jaws (OBJECT_SCALE); the flowers on stems with the scene (SCALE)
 OBJECTS = {n: _scale_object(o, SCALE if o.get("grasp") == "side" else OBJECT_SCALE) for n, o in OBJECTS.items()}
+# pick_target_novel: phrasings of "pick up the {label}" never used for training (the object's name unchanged)
+NOVEL_PICK = (
+    "grab the {label}",
+    "lift the {label}",
+    "take the {label}",
+    "could you pick up the {label}?",
+    "the {label}, please pick it up",
+    "I need the {label}",
+    "get me the {label}",
+    "pick the {label} up",
+)
 TASKS = {
     "pick_cube": dict(pool=["cube"], num_objects=1),
     "pick_target": dict(pool=["cube", "can", "hex", "tblock"], num_objects=3),
+    # pick_target's layouts and targets for the same seed, the instruction in a phrasing never used for training
+    # (NOVEL_PICK): the test of an instruction reader that has learned the one phrasing rather than the object's name
+    "pick_target_novel": dict(pool=["cube", "can", "hex", "tblock"], num_objects=3, phrasings="novel"),
     "pick_lookalike": dict(pool=["cube", "cube_orange", "cube_pink", "cube_dark"], num_objects=3),
     # Clutter and occlusion: four objects, look-alikes among them, and upright "leaves" that hide them from
     # the front camera. The leaves are seen but not touched (no collision): this task is about seeing.
@@ -749,6 +763,10 @@ class PickupEnv:
         self.label_azimuth = 0.0  # the direction the card faces, in the plant's frame (radians)
         # scenarios: the instances in use; what each drew this episode; markers for the expert ("sticky", "home",
         # "ordered"), set per episode; things that happened during the last step ("bumped")
+        # pick tasks: the named object trades places with another at every reset (_swap_target); set by collect.py
+        # --swap_positions and eval.py --swap_positions
+        self.swap_positions = False
+        self.swapped_with: str | None = None
         self.scenarios = []
         if scenario:
             from . import scenarios as scenario_lib  # imported here: it imports this module
@@ -848,7 +866,10 @@ class PickupEnv:
             self.target = str(rng.choice(self.active))  # always drawn, so the layout does not depend on target_index
             if target_index is not None:
                 self.target = str(self.active[target_index])
-            self.instruction = cfg.get("instruction", "pick up the {label}").format(label=OBJECTS[self.target]["label"])
+            template = cfg.get("instruction", "pick up the {label}")
+            if cfg.get("phrasings") == "novel":  # its own stream: the layout and target are pick_target's
+                template = NOVEL_PICK[int(np.random.default_rng([seed, 37]).integers(len(NOVEL_PICK)))]
+            self.instruction = template.format(label=OBJECTS[self.target]["label"])
 
         placed = []
         for i, name in enumerate(OBJECTS):
@@ -865,6 +886,9 @@ class PickupEnv:
             else:  # parked on the floor, far outside both camera views
                 d.qpos[adr : adr + 3] = [2.0 + 0.3 * i, 2.0, -0.76 + OBJECTS[name]["rest_z"]]
                 d.qpos[adr + 3 : adr + 7] = [1, 0, 0, 0]
+        self.swapped_with = None
+        if getattr(self, "swap_positions", False) and not self.plant_task and len(self.active) > 1:
+            self._swap_target(seed)
         self._place_leaves(rng, placed, cfg.get("leaves", 0))  # draws only for tasks with leaves
         if self.cut_task:  # whole flowers again: stem pieces back to their first length, welds on, tops in place
             m.geom_size[:], m.geom_pos[:], m.geom_rbound[:], m.geom_aabb[:] = self._geom_defaults
@@ -885,6 +909,18 @@ class PickupEnv:
         self.steps = 0
         self.lift_count = 0
         return self.get_obs()
+
+    def _swap_target(self, seed):
+        """swap_positions: the named object and one of the others (drawn from the seed's own stream, [seed, 31], so the
+        layout is otherwise the seed's) trade places on the table, each keeping its own turn. The same instruction then
+        needs another action in a scene that looks different: the counterpart of a demonstration (counterfactual.py)
+        and the swapped-position evaluation split."""
+        others = [n for n in self.active if n != self.target]
+        other = str(others[int(np.random.default_rng([seed, 31]).integers(len(others)))])
+        a, b = self.obj_qadr[self.target], self.obj_qadr[other]
+        xy_a, xy_b = self.data.qpos[a : a + 2].copy(), self.data.qpos[b : b + 2].copy()
+        self.data.qpos[a : a + 2], self.data.qpos[b : b + 2] = xy_b, xy_a
+        self.swapped_with = other
 
     # ------------------------------------------------------------------- step
     def step(self, action):

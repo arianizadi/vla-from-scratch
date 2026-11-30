@@ -194,8 +194,10 @@ def _worker(args):
         clear,
         settle,
         takeover,
+        swap_positions,
     ) = args  # takeover: None, or this worker's policy server and the range the handover step K is drawn from
     env = PickupEnv(task, scenario=scenario, leaf_fix=leaf_fix, park_reset=park_reset)
+    env.swap_positions = swap_positions
     expert = ScriptedExpert(env, seed=worker_id, reactive=disturb_prob > 0 or drift_prob > 0, side=side, settle=settle)
     writer = NoteWriter(env) if env.reason else None
     if writer is None and env.plant_task and (subgoal_column or any(s.changes_task for s in env.scenarios)):
@@ -609,6 +611,12 @@ def main():
         "architecture v3's evaluations do",
     )
     ap.add_argument(
+        "--swap_positions",
+        action="store_true",
+        help="pick tasks: in every layout the named object trades places with one of the others (PickupEnv."
+        "swap_positions): the counterparts of a collection made from the same seeds without it (counterfactual.py)",
+    )
+    ap.add_argument(
         "--dagger",
         action="store_true",
         help="with --policy_ports: DAgger data. The policy drives every episode from start to end and the expert labels "
@@ -675,6 +683,7 @@ def main():
     )
     args = ap.parse_args()
     assert TASKS[args.task].get("named") != "heldout", f"{args.task}: held-out phrasings are for evaluation only"
+    assert TASKS[args.task].get("phrasings") != "novel", f"{args.task}: novel phrasings are for evaluation only"
     assert TASKS[args.task].get("reason", ("", ""))[1] != "heldout", (
         f"{args.task}: held-out tasks are for evaluation only"
     )
@@ -732,7 +741,7 @@ def main():
                 args.expert_settle,
             )
             chunks = [
-                (args.task, jobs[i :: args.workers], str(out), i, *extra, _takeover(args, i))
+                (args.task, jobs[i :: args.workers], str(out), i, *extra, _takeover(args, i), args.swap_positions)
                 for i in range(args.workers)
             ]
             for res in pool.map(_worker, chunks):
@@ -846,6 +855,7 @@ def main():
         **({"scenario": args.scenario} if args.scenario else {}),
         **({"leaf_fix": True} if args.leaf_fix else {}),
         **({"park_reset": True} if args.park_reset else {}),
+        **({"swap_positions": True} if args.swap_positions else {}),
         seed=args.seed,  # the first seed: rerender.py runs the collection again from it
         **(
             {

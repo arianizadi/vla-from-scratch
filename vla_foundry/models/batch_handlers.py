@@ -250,6 +250,51 @@ class StableDiffusionBatchHandler(BatchHandler):
         return loss_fn(predicted_direction, targets, mask=mask)
 
 
+PAIR_KEYS = ("actions", "proprioception")  # the fields a counterpart carries as <key>_cf
+
+
+def pair_batch(inputs, num_timesteps, suffix="_cf"):
+    """A batch of B samples that each carry their counterpart (data.pair_suffix: the counterpart's images after the
+    sample's own, actions_cf, proprioception_cf) -> a batch of B samples of which the first B // 2 are samples and the
+    last B // 2 their counterparts: the same number of samples per step as a batch without pairs, half of them
+    counterparts. A sample and its counterpart share the instruction, the flow-matching noise and the flow time
+    (`timesteps`, drawn here, which the diffusion policy then uses), as equivariant counterfactual training
+    (arXiv 2609.39971) trains them: each with its own imitation loss, in the same update, nothing else added."""
+    batch = inputs["actions"].shape[0]
+    half = batch // 2
+    if half == 0:
+        raise ValueError("counterfactual pairs need a batch of at least 2 samples")
+    out = dict(inputs)
+
+    def both(own, other):
+        return torch.cat([own[:half], other[:half]])
+
+    pixels = inputs["pixel_values"]
+    grouped = pixels.ndim == 5
+    images = pixels if grouped else pixels.unflatten(0, (batch, pixels.shape[0] // batch))
+    if images.shape[1] % 2:
+        raise ValueError(f"pairs: {images.shape[1]} images per sample, not a sample's own images and its counterpart's")
+    n = images.shape[1] // 2
+    images = both(images[:, :n], images[:, n:])
+    out["pixel_values"] = images if grouped else images.flatten(0, 1)
+    if inputs.get("attention_mask_images") is not None:
+        mask = inputs["attention_mask_images"]
+        out["attention_mask_images"] = both(mask[:, :n], mask[:, n:])
+    for key in ("input_ids", "attention_mask"):
+        if isinstance(inputs.get(key), torch.Tensor):
+            out[key] = both(inputs[key], inputs[key])
+    for key in PAIR_KEYS:
+        if isinstance(inputs.get(key + suffix), torch.Tensor):
+            out[key] = both(inputs[key], inputs[key + suffix])
+        out.pop(key + suffix, None)
+    for key in ("noise", "past_mask", "future_mask"):  # the counterpart's windows have the sample's masks
+        if isinstance(inputs.get(key), torch.Tensor):
+            out[key] = both(inputs[key], inputs[key])
+    t = torch.randint(0, num_timesteps, (half,), device=inputs["actions"].device)
+    out["timesteps"] = torch.cat([t, t])
+    return out
+
+
 @register_batch_handler("diffusion_policy")
 class DiffusionPolicyBatchHandler(BatchHandler):
     """Handles batch preparation for diffusion policy models."""
@@ -262,6 +307,8 @@ class DiffusionPolicyBatchHandler(BatchHandler):
 
     def prepare_inputs_and_targets(self, batch, device, cfg):
         inputs = self.prepare_inputs(batch, device, cfg)
+        if "actions_cf" in inputs:  # a batch of counterfactual pairs (data.pair_suffix)
+            inputs = pair_batch(inputs, cfg.model.noise_scheduler.num_timesteps)
         targets = inputs["noise"] - inputs["actions"]
         return inputs, targets, None
 

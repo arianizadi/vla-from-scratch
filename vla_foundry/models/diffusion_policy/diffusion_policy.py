@@ -119,8 +119,10 @@ class DiffusionPolicy(BaseModel):
         proprioception=None,
         **kwargs,
     ):
-        # Sample random timesteps
-        timesteps = torch.randint(0, self.scheduler.num_timesteps, (actions.shape[0],)).to(actions.device)  # [bsz]
+        # Sample random timesteps (a batch of counterfactual pairs brings its own: a sample and its counterpart share one)
+        timesteps = kwargs.pop("timesteps", None)
+        if timesteps is None:
+            timesteps = torch.randint(0, self.scheduler.num_timesteps, (actions.shape[0],)).to(actions.device)  # [bsz]
         if self.training and self.model_params.twin_consistency_weight > 0:
             # each sample and its twin (the same frame in another look), at the same flow time from the same noise
             input_ids, pixel_values, attention_mask, attention_mask_images = twin_batch(

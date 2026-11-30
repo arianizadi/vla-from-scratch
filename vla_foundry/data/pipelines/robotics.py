@@ -69,8 +69,10 @@ def extract_robotics_fields(
     extrinsics_fields=None,
     lowdim_past_timesteps=None,
     lowdim_future_timesteps=None,
+    pair_suffix="",
 ):
-    """Extract robotics fields from sample."""
+    """Extract robotics fields from sample. With `pair_suffix` (data.pair_suffix) a counterpart's action and
+    proprioception fields are cropped with the sample's own where the sample has them."""
     if extrinsics_fields is None:
         extrinsics_fields = []
     if intrinsics_fields is None:
@@ -124,7 +126,10 @@ def extract_robotics_fields(
 
     # Crop sequences if requested
     extracted_lowdim = {}
-    for key in action_fields + proprioception_fields:
+    keys = action_fields + proprioception_fields
+    if pair_suffix:
+        keys = keys + [k + pair_suffix for k in keys if k + pair_suffix in lowdim_data]
+    for key in keys:
         field_data = lowdim_data.get(key)
         if (
             field_data is not None
@@ -215,6 +220,7 @@ class RoboticsPipeline(BaseWebDatasetPipeline):
                     extrinsics_fields=self.data_params.extrinsics_fields,
                     lowdim_past_timesteps=self.data_params.lowdim_past_timesteps,
                     lowdim_future_timesteps=self.data_params.lowdim_future_timesteps,
+                    pair_suffix=getattr(self.data_params, "pair_suffix", ""),
                 ),
                 handler=log_and_continue,
             ),

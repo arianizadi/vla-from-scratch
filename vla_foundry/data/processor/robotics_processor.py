@@ -160,6 +160,18 @@ class RoboticsProcessor:
                 proprioception_data.append(batch["lowdim"][key][:, : num_past_steps + 1])
             batch["proprioception"] = torch.cat(proprioception_data, dim=-1)
 
+        # a batch of counterfactual pairs (data.pair_suffix): the counterparts' actions and proprioception
+        pair = getattr(self.data_params, "pair_suffix", "")
+        if pair and action_fields and all(k + pair in batch["lowdim"] for k in action_fields):
+            batch["actions" + pair] = torch.cat([batch["lowdim"][k + pair] for k in action_fields], dim=-1)
+            if proprioception_fields:
+                past = self.data_params.lowdim_past_timesteps
+                if past is None:
+                    past = self.normalizer.lowdim_past_timesteps
+                batch["proprioception" + pair] = torch.cat(
+                    [batch["lowdim"][k + pair][:, : past + 1] for k in proprioception_fields], dim=-1
+                )
+
         return batch
 
     def process_inputs(self, batch, image_names, max_text_seq_len=None):
@@ -182,6 +194,10 @@ class RoboticsProcessor:
         if training and suffix:  # the twin's images after the sample's own (model.twin_consistency_weight)
             twins = [f"{c}{suffix}_t{i}" for i in self.data_params.image_indices for c in self.data_params.camera_names]
             image_names = list(image_names) + twins
+        pair = getattr(self.data_params, "pair_suffix", "")
+        if training and pair:  # a counterpart's images after the sample's own, where it has one (data.pair_suffix)
+            pairs = [f"{c}{pair}_t{i}" for i in self.data_params.image_indices for c in self.data_params.camera_names]
+            image_names = list(image_names) + pairs
         for index, (sample_images, instruction) in enumerate(
             zip(batch["images"], batch["language_instruction"], strict=False)
         ):
@@ -289,10 +305,13 @@ class RoboticsProcessor:
         if self.normalizer and self.data_params.normalization.enabled:
             anchor_timestep = self.data_params.lowdim_past_timesteps
             # Normalize each lowdim field
+            pair = getattr(self.data_params, "pair_suffix", "")
             for field_name, tensor in processed_batch["lowdim"].items():
-                if isinstance(tensor, torch.Tensor) and field_name in self.normalizer.include_fields:
+                # a counterpart's field (data.pair_suffix) is normalised with the statistics of the field it pairs
+                stats_name = field_name.removesuffix(pair) if pair else field_name
+                if isinstance(tensor, torch.Tensor) and stats_name in self.normalizer.include_fields:
                     processed_batch["lowdim"][field_name] = self.normalizer.normalize_tensor(
-                        tensor, field_name, anchor_timestep=anchor_timestep
+                        tensor, stats_name, anchor_timestep=anchor_timestep
                     )
 
         return processed_batch
