@@ -13,9 +13,10 @@
 #   PICKUP_CPU_THREADS     CPU threads per process (default 4), see below.
 #   PICKUP_GPU             GPU index, as nvidia-smi numbers them, for both compute and rendering.
 #                          Use it on multi-GPU machines to run several jobs side by side, or to keep
-#                          a job off GPU 0. It sets CUDA_VISIBLE_DEVICES to that GPU's UUID, so
-#                          the index means what nvidia-smi shows even when a faulty GPU drops out of CUDA's count). MuJoCo 4 renders on the first
-#                          CUDA-visible device, so rendering follows. The raw EGL device order can
+#                          a job off GPU 0. It sets CUDA_VISIBLE_DEVICES to that GPU's UUID, so the
+#                          index means what nvidia-smi shows even when a faulty GPU drops out of
+#                          CUDA's count. MuJoCo 4 renders on the first CUDA-visible device, so
+#                          rendering follows. The raw EGL device order can
 #                          differ from nvidia-smi's, so do not set MUJOCO_EGL_DEVICE_ID by hand
 #                          unless you have checked which GPU it maps to.
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
