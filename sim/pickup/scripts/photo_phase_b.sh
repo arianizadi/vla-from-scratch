@@ -25,7 +25,10 @@ DART=ar4_pick_target_2k_rs_tail10_dart02
 PC=(${CLEAN}_pc_1s ${DART}_pc_1s)
 ROOMS=(photo_${CLEAN}_rooms photo_${DART}_rooms)
 CONFIG=dp_dinov3_lang_frames_1s
-run() { echo "${CONFIG}_photo_${arm}_5m_seed${seed}"; }
+run() {  # the procedural arm's seed 42 is the port's own run of the same recipe
+  if [ "$arm" = procedural ] && [ "$seed" = 42 ]; then echo "${CONFIG}_ar4_pick_target_pc_dart_5m_seed42"
+  else echo "${CONFIG}_photo_${arm}_5m_seed${seed}"; fi
+}
 
 case $stage in
 data)
@@ -38,6 +41,7 @@ data)
     ln -sfn "$out" "data/lerobot/photo_${src}_rooms"
   done ;;
 prep)
+  cd "${PHOTO_EVAL_TREE:-.}"  # preprocessed with the code that trains on them
   for d in "${ROOMS[@]}"; do
     [ -f "data/preprocessed/${d}_1s/shards/stats.json" ] && continue
     PICKUP_WORKERS=${PICKUP_WORKERS:-16} sim/pickup/scripts/preprocess.sh "$d" "${d}_1s" preprocess_1s
