@@ -2769,7 +2769,7 @@ as the data's), the pad model (the evaluators load the 6 mm model the data was m
 (20 Hz, 8 of 15). Found: (1) **the front camera**: the plant's camera, 1 m from the objects' area, draws the 20 mm
 objects 4 to 6 pixels wide at 224, and the wrist camera, on its bracket out to the side, mostly sees the table beside
 the jaws; the AR4's jaws need about 4 mm laterally where the Panda's needed about 17. The pick tasks get a camera nearer
-the objects' area (`rig.PICK_CAMERA_*`, objects about twice as wide). (2) **Normalisation**: joint 4 barely moves in
+the objects' area (`rig.PICK_CAMERA_*`; measured afterwards: objects about 1.45 times as wide, not twice, below). (2) **Normalisation**: joint 4 barely moves in
 the pick data (std 0.002 rad, its rare excursions 45 standard deviations out); the scale is floored at 0.05
 (`--data.normalization.epsilon 0.05`) in the runs from here on. Seven of the nine runs were stopped and start again on
 the pick data drawn again with the new camera (`*_pc`: each demonstration drawn three times, once plain and twice in
@@ -2884,6 +2884,20 @@ Cleanup: the checkpoints of the seven far-camera pick runs stopped at 06:00 UTC 
 their configurations, logs and evaluation results are kept. Films for the user (not in the repo, they show the private
 model): `vla-ar4-02-pick-far-camera-diagnosis.mp4`, the first 8 episodes of the diagnostic re-run of the best
 far-camera checkpoint (DINOv3 seed 44, checkpoint 5: 12/50 in its evaluation, 1/8 here), unpicked.
+
+**The pick camera, first checkpoints, and what the camera sees.** At 1 to 1.5M samples (checkpoints 1 to 3 of 10, 50
+episodes each) the pick-camera runs solve 0 to 4 of 50; the best, DINOv3 seed 42 at checkpoint 3: 4/50, its first
+close on the named object's side of the others in 62% of episodes, a median 104 mm from it (73 mm from the nearest
+object), where it closes tracking the object with slope 0.51 (R² 0.43) sideways. Those are no worse than the far-camera
+runs at the same checkpoints: 0 to 6 of 50, nearest 28 to 48%, 120 to 182 mm, R² at most 0.14 (all seven far runs,
+checkpoints 1 to 4); the far camera's best, 12/50 with the named object closed on in 90% of episodes, came at checkpoint 5.
+Measured over 200 clean demonstrations (replayed, the jaws' point and the objects projected into the 224-pixel image):
+every object is in both cameras' view at the start; the jaws are in the pick camera's view in 97% of frames and at
+every close, but at the start in only 47% (the random start's hand is above the image's top left), against 100% for the
+far camera; and a 20 mm span at the target is 5.8 pixels wide in the pick camera (median) against 4.0 in the far one:
+1.45 times, not the twice planned. The pick camera is kept for these runs; if they stall below the far camera's 12/50
+at checkpoint 5, the next step is the image size where the objects are (a crop of the objects' area at a higher
+resolution as a third image, as the plant crop does for the shoots), not another camera pose.
 
 **The data's code, committed.** The pick-camera sets (`ar4_pick_target_2k_rs_tail10_pc`, `..._dart02_pc`) were drawn
 from `ec5b7fb` with uncommitted changes (the pick camera fixed in `env.py`, `rerender.py --from_actions`); main does
