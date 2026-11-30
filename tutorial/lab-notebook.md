@@ -2568,6 +2568,14 @@ unseen, `bench_random`; 50 episodes each) on the checkpoint the validation layou
 weights; for the five pick-camera runs, the same validation evaluations and 100 test episodes on each run's two best
 checkpoints. Results below when in.
 
+**A held-out validation loss from now on.** Every AR4 run gets the flow-matching loss on held-out episodes at every
+checkpoint, beside its training loss: 100 clean and 100 DART demonstrations per task family (pick, prune) from seeds
+no set uses (900,000 and 950,000), collected with the training set's own code and arm model and drawn in its looks
+(about 5% beside each 2000-episode set, by episode: never in training), 20,000 of their windows per checkpoint with the
+same noise and timesteps every time (`vla_foundry/validate.py` now seeds them). New runs started from current code
+log it in their training log (`train.sh` with `PICKUP_VAL_DATASETS`); runs already training, and every run launched
+by `launch_run.sh`, get it from `sim/pickup/val_loss.py` beside the evaluator, in `<run>.val_loss.log`.
+
 ### Full 3D reach: no turntable, heights, pitched shoots
 
 Why: the policies were said not to move well in height, and the cut's diagnosis agrees (DART8K: height is the worst
