@@ -2575,6 +2575,13 @@ no set uses (900,000 and 950,000), collected with the training set's own code an
 same noise and timesteps every time (`vla_foundry/validate.py` now seeds them). New runs started from current code
 log it in their training log (`train.sh` with `PICKUP_VAL_DATASETS`); runs already training, and every run launched
 by `launch_run.sh`, get it from `sim/pickup/val_loss.py` beside the evaluator, in `<run>.val_loss.log`.
+Which one a run gets: runs launched from current code on data drawn with code compatible with it validate in the
+trainer (`launch_run.sh` with `VALSETS`, when the trainer's copy of `train.sh` has `PICKUP_VAL_DATASETS`); runs
+already training, and runs that must use a frozen data-era copy (the pick-camera, prune and prune_one families), get
+`val_watch.sh`. Held-out sets: pick (seeds 900,000/950,000, the pick camera), prune (same seeds), prune_one (910,000/
+960,000), broad-approach prune (920,000/970,000). Two bugs found on the way: the validation dataloader pairs modalities
+with datasets by position, so more held-out sets than training sets broke the mix (fixed in `main.py` and
+`val_loss.py`), and the data params are frozen (the fix sets them with `object.__setattr__`).
 
 ### Full 3D reach: no turntable, heights, pitched shoots
 
@@ -3068,6 +3075,11 @@ seed 1,000,000 (runs still training, 5M samples in all):
 Once the policies learn where the object is (named object nearest at the close: 84 to 100% from checkpoint 5), the
 median miss falls to 12 to 18 mm on the pick camera against 18 to 45 mm on the far one at the same checkpoints. Seed
 spread is large (DINOv2 DART: 32 against 14 at checkpoint 5). DART against no DART is not settled at one seed each.
+
+**The broad-approach situations did not collect.** The broad `prune` sets were collected (2000 clean, 2000 DART, 09:07
+to 09:40 UTC, `vfs-ar4-b828fda`, 21 mm pads), but every reach-situation collection (`locked`, `heights`, `pitched`,
+`blocked`, clean and DART) stopped with "no shoot of the layout the arm can cut in 400 draws": one layout without a
+plan stops the whole collection. Being diagnosed (the 6 mm against the 21 mm pads on the same layouts).
 
 **The data's code, committed.** The pick-camera sets (`ar4_pick_target_2k_rs_tail10_pc`, `..._dart02_pc`) were drawn
 from `ec5b7fb` with uncommitted changes (the pick camera fixed in `env.py`, `rerender.py --from_actions`); main does
