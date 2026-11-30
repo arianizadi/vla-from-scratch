@@ -3110,6 +3110,23 @@ averaged weights: sim plain (100 episodes), the report card's held-out looks (`l
 and open-loop action error on 100 held-out demonstrations (sources 1900 to 1999) drawn rasterised plain and
 path-traced in held-out looks (`open_loop.py`).
 
+**Rendering it on a shared GPU** (2026-11-30, from 01:10 PST; machine B's load 200 to 900 on 256 cores, every GPU
+training). All 500 clean demonstrations replayed and exported (0 failed). Three things made the benchmark's 0.078 s
+per frame a poor guide here:
+- **Niceness.** At `nice 10` the Blender processes got one core each and the GPU sat at 0 to 16%: 1.7 s per image.
+  At `nice 5` (the benchmark's), 0.33 s per frame of both cameras over two processes.
+- **Kernel compiles.** Cycles compiles its OptiX kernels for the shader features a scene uses, and a look that
+  brings a new combination (a cutting mat's maths nodes, a subsurface material, a light) stopped a process for
+  minutes on the loaded CPUs; the driver's shared 256 MB cache also evicted the kernels between processes. Blender
+  processes now get a 4 GB cache, and every scene carries a 1 mm cube 100 m under the floor with every feature the
+  looks use, so a process compiles once.
+- **The GPU's other tenant**: the same frames took 3 s per image beside a training run at 98%.
+
+Closed loop with path tracing in the loop works end to end (`pt_eval.py` under `eval.sh`): 3 episodes of a
+rasterised-looks DINOv3 pick run at checkpoint 4 (not an arm of this experiment) in held-out looks, 900 frames at
+1.34 s each with every frame drawn for the video, 0/3, closing a median 21 mm from the named object. Film for the
+user: `vla-ar4-05-pathtraced-closed-loop-test.mp4`.
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |

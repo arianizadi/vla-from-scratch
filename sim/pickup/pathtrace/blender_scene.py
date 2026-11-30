@@ -400,9 +400,44 @@ def clear_look():
                 coll.remove(x)
 
 
+def every_feature(sc, root, look):
+    """A 1 mm cube 100 m under the floor with a material that uses every shader feature the looks use (image
+    textures, bump, math, map range, noise, subsurface, transmission, coat, anisotropy, metal), and a dim area light:
+    Cycles compiles its OptiX kernels for the features a scene uses, so without it every new combination of looks
+    stopped a Blender process for minutes to compile again. Nothing of it reaches a camera."""
+    name = "every_feature"
+    if name not in bpy.data.objects:
+        me = primitive_mesh(name, MJ_BOX, (0.0005, 0.0005, 0.0005))
+        me.materials.append(None)
+        ob = bpy.data.objects.new(name, me)
+        ob.location = (0, 0, -100)
+        sc.scene.collection.objects.link(ob)
+    ob = bpy.data.objects[name]
+    bench = next((m for m in look["materials"].values() if m.get("kind") == "textured"), None)
+    mats = [make_material(dict(kind="cutting_mat", colour=(0.1, 0.2, 0.1), line_colour=(0.7, 0.7, 0.7), pitch=0.01),
+                          root),
+            plain("ef_plain", (0.5, 0.5, 0.5), metallic=1.0, roughness=0.4, coat=0.2, aniso=0.3, noise_bump=0.1,
+                  sss=0.3, transmission=0.1)]
+    if bench is not None:
+        mats.append(make_material(dict(bench, base_colour=None, roughness_range=[0.3, 0.6], metal=True), root))
+    me = ob.data
+    while len(me.materials) < len(mats):
+        me.materials.append(None)
+    for i, m in enumerate(mats):
+        me.materials[i] = m
+    for i, poly in enumerate(me.polygons):
+        poly.material_index = i % len(mats)
+    ld = bpy.data.lights.new("every_feature_light", "AREA")
+    ld.energy = 1e-6
+    lo = bpy.data.objects.new("every_feature_light", ld)
+    lo.location = (0, 0, -99)
+    sc.scene.collection.objects.link(lo)
+
+
 def dress(sc, look, root):
     """Materials per geom (by role), HDRI world, area lights, camera optics and motion blur."""
     clear_look()
+    every_feature(sc, root, look)
     made = {}
     for ob, role in zip(sc.objects, sc.static["roles"], strict=True):
         spec = look["materials"].get(str(role)) or look["materials"]["default"]
