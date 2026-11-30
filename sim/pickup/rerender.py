@@ -66,6 +66,8 @@ class Replayer:
                 f"[rerender] the collection was made with the {arm} arm and another model file than this process loads "
                 "(PICKUP_ARM, PICKUP_ARM_XML): it would not replay"
             )
+        if info.get("code_commit"):
+            print(f"[rerender] the collection was made with code {info['code_commit']}: replaying needs that code")
         self.task, self.leaf_fix = info["sim_task"], bool(info.get("leaf_fix"))
         self.image_size = image_size
         self.park_reset = bool(info.get("park_reset"))

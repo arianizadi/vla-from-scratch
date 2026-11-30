@@ -51,6 +51,7 @@ from .env import HOME_Q, SCALE
 V = SCALE  # the expert's speeds (m/s) scale with the scene
 
 REACH_TOL, REACH_TOL_ROT = 0.004, 0.05  # metres, radians: a pose solved to within these is reachable
+SELF_MARGIN = 0.005  # metres the arm keeps from itself (AR4Arm: its wrist and camera mount from its base and first links)
 MARGIN = 0.008  # metres the arm keeps from an obstacle on the way in (at the cut too), unless the caller says more
 JAW_OPENINGS = (0.6, 0.45, 0.35)  # Panda: gripper commands tried, widest first (0.6: 48 mm, as the existing expert cuts)
 CROSS_MAX = 50  # degrees: the segment at most this far from square across the closing jaws (a cut needs within 45)
@@ -175,6 +176,7 @@ class Arm:
         self._fromto = np.zeros(6)
         self._eye6, self._eyen = np.eye(6), np.eye(nj)
         self._wi = None if self.JOINT_COST is None else 1.0 / np.asarray(self.JOINT_COST, dtype=float)
+        self.self_pairs = self._self_pairs()
         self._starts = {}
 
     def facing(self, pos):
@@ -298,7 +300,33 @@ class Arm:
         for o, margin in obstacles.items():
             for g in self.geoms:
                 best = min(best, mujoco.mj_geomDistance(m, d, g, o, distmax + margin, self._fromto) - margin)
+        for g, o in self.self_pairs:  # the arm against itself (the AR4: its wrist camera's mount against its base)
+            best = min(best, mujoco.mj_geomDistance(m, d, g, o, distmax + SELF_MARGIN, self._fromto) - SELF_MARGIN)
         return best
+
+    def _self_pairs(self):
+        """Pairs of the arm's own collision shapes that can meet: (the wrist and what it carries, from joint 5 out, and
+        the forearm) against (the base, the first three links), except pairs MuJoCo does not collide (a contact
+        exclusion, or a body and its parent). Empty for the Panda (its checks are the obstacles')."""
+        if not self.FLIP:
+            return []
+        m = self.env.model
+        names = lambda bs: {m.body(b).id for b in bs}  # noqa: E731
+        hand = names(self.robot.check_links[4:])  # what link 6 carries: the gripper, the jaws, a camera's mount
+        near = names(("base_link", "link_1", "link_2", "link_3"))
+        wrist = names(("link_4", "link_5", "link_6"))
+        excluded = set(int(x) for x in m.exclude_signature)
+        out = []
+        geoms = [g for g in range(m.ngeom) if m.geom_contype[g] or m.geom_conaffinity[g]]
+        for g in geoms:
+            for o in geoms:
+                b1, b2 = int(m.geom_bodyid[g]), int(m.geom_bodyid[o])
+                if not ((b1 in hand and b2 in near | wrist) or (b1 in wrist and b2 in near)) or b1 == b2:
+                    continue
+                if (min(b1, b2) << 16) + max(b1, b2) in excluded or m.body_parentid[b1] == b2 or m.body_parentid[b2] == b1:
+                    continue
+                out.append((g, o))
+        return out
 
     def check(self, moves, pos, R, q0, opening, obstacles, stop_below=None, dt=0.05, turn_rate=0.08):
         """Follow `moves` [(target, R, speed m/s), ...] as the expert's waypoint follower does, from the set-point
@@ -534,7 +562,12 @@ class AR4Arm(Arm):
 
     def _reaches(self, q, pos, R_des, margin=LIMIT_MARGIN):
         p, R = self.pose(q)
-        return bool(np.linalg.norm(p - pos) < 1e-3 and _angle(R, R_des) < 0.01 and self.within_limits(q, margin))
+        ok = np.linalg.norm(p - pos) < 1e-3 and _angle(R, R_des) < 0.01 and self.within_limits(q, margin)
+        return bool(ok and (not self.self_pairs or self.self_clearance(q) > 0))
+
+    def self_clearance(self, q):
+        """The arm's least distance to itself at joints q, less SELF_MARGIN (the jaws open)."""
+        return self.clearance(q, 1.0, {})
 
     def _flips(self, q):
         """The same hand with the wrist the other way: joint 4 +- pi, joint 5 negated, joint 6 +- pi, those inside the

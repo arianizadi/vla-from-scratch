@@ -74,6 +74,7 @@ PRUNE_OPEN = 0.6 if OBJECT_SCALE == 1.0 else 1.0  # gripper command on the way t
 # need, with these light, stiffly squeezed contacts: a 20 mm cube slid 1.2 mm per control step lifted at 16 cm/s and
 # not at all at 8 cm/s)
 LIFT_SPEED_AR4 = 0.06
+STUCK_STEPS = 150  # the AR4: control steps a waypoint may take to reach before the expert plans again
 TURN_TRIES = np.radians([30.0, -30.0, 60.0, -60.0])  # the AR4: plate turns tried for a way in to a shoot
 PRESS_TILT_AR4 = np.radians(10)  # the AR4's lean when it presses (see ScriptedExpert.__init__)
 PRESS_TILT = np.radians(15)  # the gripper leans this far from vertical, fingertips away from the robot, to press
@@ -705,6 +706,14 @@ class ScriptedExpert:
         # the waypoint is left once it holds after arrival, or when the dwell runs out
         if self.arm.FLIP:
             self._resolve_flip()
+            # the AR4 on the plant: a waypoint not reached in STUCK_STEPS (the arm held back by something its plan did
+            # not foresee) is given up, and the next step planned from where the arm is
+            key = (id(self.waypoints), self.wp)
+            self._wp_age = self._wp_age + 1 if getattr(self, "_age_key", None) == key else 0
+            self._age_key = key
+            if env.plant_task and self._wp_age > STUCK_STEPS and self.dwell == 0:
+                self.replan()
+                self._age_key = None
         target, grip, speed, dwell, *rest = self.waypoints[self.wp]
         R_target = rest[0] if rest else None
         until = rest[1] if len(rest) > 1 else None
@@ -798,6 +807,7 @@ class ScriptedExpert:
             q = self.arm.ik(self.q_cmd, target, Rc, iters=150)
             p, Rq = self.arm.pose(q)
             ok = np.linalg.norm(p - target) < 0.003 and _angle(Rq, Rc) < 0.03 and self.arm.within_limits(q, 0.02)
+            ok = ok and self.arm.clearance(q, grip, {}) > 0  # (the arm clear of itself)
             cost = (not ok, float(np.abs(q - self.q_cmd).sum()))
             if best is None or cost < best[0]:
                 best = (cost, Rc)

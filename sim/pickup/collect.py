@@ -406,6 +406,19 @@ def _included(path, task):
     ]
 
 
+def _code_commit():
+    """The git commit of this code (with '+' if the working tree differs), or None outside a git checkout."""
+    import subprocess
+
+    here = Path(__file__).resolve().parent
+    try:
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=here, capture_output=True, text=True).stdout
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=here, capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    return (head.strip() + ("+" if dirty.strip() else "")) or None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", default="pick_cube")
@@ -707,6 +720,7 @@ def main():
         codebase_version="v2.0",
         robot_type=f"{ROBOT.ARM_KIND}_mujoco",
         arm=ROBOT.ARM_KIND,
+        code_commit=_code_commit(),  # rerender.py replays bit for bit only with the code that collected
         arm_model_sha256=ROBOT.model_digest(),  # the model file's hash: rerender.py checks it
         scene_scale=SCALE,
         scene_shift=SHIFT,
