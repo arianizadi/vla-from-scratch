@@ -95,7 +95,8 @@ def main():
     print(f"samples: {len(err_pred)}  checkpoint: {policy.checkpoint_path}")
     if not err_pred:
         raise SystemExit("no window without padding among the samples read; raise --samples")
-    names = ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "grip"]
+    width = len(err_pred[0])
+    names = [*(f"q{i + 1}" for i in range(width - 1)), "grip"]  # the arm's joints (6 for the AR4, 7 for the Panda)
     fmt = lambda v: " ".join(f"{n}={x:.4f}" for n, x in zip(names, v, strict=True))  # noqa: E731
     print("mean |pred - expert| over the chunk :", fmt(np.mean(err_pred, axis=0)))
     print("mean |pred - expert| first action   :", fmt(np.mean(err_first, axis=0)))

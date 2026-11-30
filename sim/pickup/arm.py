@@ -201,37 +201,42 @@ class Arm:
         return self._dls(q_init, pos, R_des, iters, damping)
 
     def _dls(self, q_init, pos, R_des, iters=30, damping=0.05):
+        """Damped least squares from q_init. Stops early once converged, or once ten iterations have taken less than
+        2% off the error (a pose out of reach from this start: the multi-start of AR4Arm.ik tries elsewhere)."""
         m, d, sid = self.env.model, self.data, self.tcp
         q = np.array(q_init, dtype=float)
         jacp, jacr = np.zeros((3, m.nv)), np.zeros((3, m.nv))
-        for _ in range(iters):
+        J, e = np.empty((6, self.nj)), np.empty(6)
+        lam = damping**2 * self._eye6
+        last = np.inf
+        for it in range(iters):
             d.qpos[: self.nj] = q
             mujoco.mj_kinematics(m, d)
             mujoco.mj_comPos(m, d)
             R = d.site_xmat[sid].reshape(3, 3)
-            err_p = pos - d.site_xpos[sid]
+            e[:3] = pos - d.site_xpos[sid]
             # 0.5 * the sum of the columns' cross products (the expert's orientation error), written out: faster
             a, b = R, R_des
-            err_r = 0.5 * np.array(
-                [
-                    (a[1] * b[2] - a[2] * b[1]).sum(),
-                    (a[2] * b[0] - a[0] * b[2]).sum(),
-                    (a[0] * b[1] - a[1] * b[0]).sum(),
-                ]
-            )
-            if np.linalg.norm(err_p) < 2e-4 and np.linalg.norm(err_r) < 2e-3:
+            e[3] = 0.5 * (a[1] @ b[2] - a[2] @ b[1])
+            e[4] = 0.5 * (a[2] @ b[0] - a[0] @ b[2])
+            e[5] = 0.5 * (a[0] @ b[1] - a[1] @ b[0])
+            ep, er = np.sqrt(e[:3] @ e[:3]), np.sqrt(e[3:] @ e[3:])
+            if ep < 2e-4 and er < 2e-3:
                 break
+            if it % 10 == 0:
+                err = ep + 0.1 * er
+                if err > 0.98 * last:
+                    break
+                last = err
             mujoco.mj_jacSite(m, d, jacp, jacr, sid)
-            J = np.vstack([jacp[:, : self.nj], jacr[:, : self.nj]])
-            if self.JOINT_COST is not None:  # weighted: a costly joint moves only where the others cannot do it
-                JW = J * self._wi
-                J_pinv = JW.T @ np.linalg.solve(JW @ J.T + damping**2 * self._eye6, self._eye6)
-            else:
-                J_pinv = J.T @ np.linalg.solve(J @ J.T + damping**2 * self._eye6, self._eye6)
-            dq = J_pinv @ np.concatenate([err_p, err_r])
+            J[:3], J[3:] = jacp[:, : self.nj], jacr[:, : self.nj]
+            JW = J if self.JOINT_COST is None else J * self._wi  # weighted: a costly joint moves only where needed
             if self.POSTURE_GAIN:
-                dq = dq + (self._eyen - J_pinv @ J) @ (self.POSTURE_GAIN * (HOME_Q - q))
-            q = np.clip(q + dq, self.lo, self.hi)
+                J_pinv = JW.T @ np.linalg.solve(JW @ J.T + lam, self._eye6)
+                dq = J_pinv @ e + (self._eyen - J_pinv @ J) @ (self.POSTURE_GAIN * (HOME_Q - q))
+            else:
+                dq = JW.T @ np.linalg.solve(JW @ J.T + lam, e)
+            q = np.minimum(np.maximum(q + dq, self.lo), self.hi)
         return q
 
     def pose(self, q):
@@ -549,7 +554,7 @@ class AR4Arm(Arm):
         out = []
         for j4 in (0.0, 1.5, -1.5):
             for j5 in (0.8, -0.8):
-                for f6 in (0.15, 0.5, 0.85):
+                for f6 in (0.25, 0.75):
                     q = base.copy()
                     q[3], q[4], q[5] = j4, j5, self.lo[5] + f6 * (self.hi[5] - self.lo[5])
                     out.append(np.clip(q, self.lo, self.hi))
