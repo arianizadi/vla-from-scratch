@@ -2970,8 +2970,8 @@ recorded frames: sim | composite, front and wrist).
 **Phase A, as it stands.** A repaint can keep the simulator's geometry to the pixel (FLUX.2-klein with the region
 lock: the tool 0.0 px in all 64 images, the target 0.1 to 0.6 px, 57% of images accepted, 88% with the bench's
 outline held as well, at a large cost in realism), but no generator measured here does it at a cost a training set
-can bear: 43 to 111 s an image on a GPU shared with a training run (40 GB of an L40S free), so the 350,000 images of
-the pick data's two cameras would take 4,000 to 11,000 GPU-hours. The repaints serve as the cross-generator held-out
+can bear: 43 to 111 s an image on a GPU shared with a training run (40 GB of an L40S free), so the clean pick set alone
+(174,315 frames, both cameras: 349,000 images) would take 4,000 to 11,000 GPU-hours. The repaints serve as the cross-generator held-out
 test (FLUX.2-klein, bank B rooms), not as training data. Training data come from the generated rooms (a room is made
 once in about 40 minutes and a frame drawn into it in under half a second, live in closed loop through the `room`
 scenario). Not measured yet: Qwen at 1024 px; Cosmos3-Nano-Sim-Transfer (needs a GPU of its own); flicker (the clips
@@ -2980,8 +2980,8 @@ are drawn, not yet repainted).
 **Status.** The sweep goes on (the bench at 0.985, lock 0.8, and from noise: the render, its depth, depth with
 segmentation, its blur, render with depth). Cosmos3-Nano-Sim-Transfer did not start: its layer
 streaming refuses a causal model ("CPU offload requires non-causal two_way attention"), and in full it needs about 37 GB,
-more than the shared GPU has free; it waits for a GPU of its own. At 40 to 90 s per image on one shared GPU, repainting
-a training set frame by frame (2000 episodes, about 350,000 images of both cameras) would take thousands of GPU-hours:
+more than the shared GPU has free; it waits for a GPU of its own. At 40 to 110 s per image on one shared GPU, repainting
+a training set frame by frame (the clean pick set: 349,000 images of both cameras) would take thousands of GPU-hours:
 the training data of phase B has to come from a cheaper route (generated rooms drawn as 3D splats, or a few-step video
 model), with the frame-by-frame repaints as the realism reference and the held-out test.
 
