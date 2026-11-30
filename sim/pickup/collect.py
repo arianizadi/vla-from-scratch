@@ -495,6 +495,7 @@ def _code_commit():
 
 
 def main():
+    model_sha256 = ROBOT.model_digest()  # read now: the file may change while the collection runs
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", default="pick_cube")
     ap.add_argument("--episodes", type=int, default=200, help="number of successful episodes to keep")
@@ -838,7 +839,7 @@ def main():
         robot_type=f"{ROBOT.ARM_KIND}_mujoco",
         arm=ROBOT.ARM_KIND,
         code_commit=_code_commit(),  # rerender.py replays bit for bit only with the code that collected
-        arm_model_sha256=ROBOT.model_digest(),  # the model file's hash: rerender.py checks it
+        arm_model_sha256=model_sha256,  # the model file's hash when the collection began: rerender.py checks it
         scene_scale=SCALE,
         scene_shift=SHIFT,
         sim_task=args.task,
