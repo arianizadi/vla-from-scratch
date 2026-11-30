@@ -2759,6 +2759,14 @@ top-down in 39 and tilted in 2, the wrist on one branch in 40, the roll spread o
 reach for a broad pick on the table is narrower than the planner's candidates suggest.
 
 
+**Unmeasured assumptions** (guesses that make testing easier, all in `sim/pickup/rig.py` so that measured values
+replace them in one edit): the work area in front of the base where joint 1 near zero points the arm, the plant's stand
+45 cm out (`WORKSPACE_SHIFT`); the front camera's pose, the Panda's moved with the work area (`FRONT_CAMERA_*`); the
+gripper's stroke, open to shut in 0.4 s (`GRIPPER_CLOSE_S`); and deployment's start: the real arm begins at its home
+pose (pointing to the side), a scripted move takes it to the ready pose in front (the home posture turned on joint 1),
+and the policy is handed the arm there (`READY`, `eval.py --ready_start`), while the data and the evaluations start from
+random poses in front. The wrist camera's mount stays as the real arm has it: tilted grasps stay rare where it hits.
+
 **The pipeline on the AR4** (2026-11-29/30, machine B, all ten GPUs). `pick_target`: 2000 clean demonstrations
 (seeds from 0, 2200 attempted, 174,315 frames, 156 s with 64 processes) and 2000 DART ones (0.02 rad, seeds from
 400,000, 3252 attempted, 189,706 frames, 347 s), each re-rendered in paired looks (lighting, camera, bench,
