@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from .softgl import blender_env as _blender_env
-from .softgl import use_software_gl
+from .softgl import no_thp, use_software_gl
 
 MJ_OBJ_GEOM = 5
 
@@ -116,8 +116,8 @@ def main():
     t0 = time.time()
     blender_script = Path(__file__).with_name("blender_scene.py")
     subprocess.run(
-        [args.blender, "-b", "-t", str(args.threads), "--factory-startup", "--python", str(blender_script), "--",
-         "--jobs", str(out / "jobs.json"), "--device", args.device, "--mode", "ids"],
+        no_thp([args.blender, "-b", "-t", str(args.threads), "--factory-startup", "--python", str(blender_script), "--",
+         "--jobs", str(out / "jobs.json"), "--device", args.device, "--mode", "ids"]),
         check=True, env=_blender_env(args.device),
     )
     print(f"[align] Blender ids in {time.time() - t0:.0f}s", flush=True)

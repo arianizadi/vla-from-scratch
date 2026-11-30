@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .softgl import blender_env as _blender_env
-from .softgl import use_software_gl
+from .softgl import no_thp, use_software_gl
 
 CAMERAS = ("front", "wrist")
 
@@ -83,9 +83,9 @@ def main():
             Image.fromarray(img).save(out / "tiles" / f"ep{index:06d}_mujoco_{c}_t{t:03d}.png")
     (out / "jobs.json").write_text(json.dumps(dict(meshes=str(out / "meshes.npz"), assets=args.assets,
                                                    samples=args.samples, size=args.size, jobs=jobs)))
-    subprocess.run([args.blender, "-b", "-t", str(args.threads), "--factory-startup", "--python",
+    subprocess.run(no_thp([args.blender, "-b", "-t", str(args.threads), "--factory-startup", "--python",
                     str(Path(__file__).with_name("blender_scene.py")), "--", "--jobs", str(out / "jobs.json"),
-                    "--device", args.device], check=True,
+                    "--device", args.device]), check=True,
                    env=_blender_env(args.device, args.gpu))
     times = []
     for p, job in zip(plan, jobs, strict=True):

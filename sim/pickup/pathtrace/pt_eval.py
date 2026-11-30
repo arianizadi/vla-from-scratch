@@ -33,12 +33,12 @@ PT_LOOK_SEED = 30_000_000
 class Renderer:
     def __init__(self, blender, gpu, device, samples, size, assets, split, threads=4):
         self.sock = os.path.join(tempfile.gettempdir(), f"pt_eval_{os.getpid()}.sock")
-        from .softgl import blender_env
+        from .softgl import blender_env, no_thp
 
         log = open(self.sock + ".log", "w")
-        self.proc = subprocess.Popen(
+        self.proc = subprocess.Popen(no_thp(
             [blender, "-b", "-t", str(threads), "--factory-startup", "--python",
-             str(Path(__file__).with_name("blender_scene.py")), "--", "--serve", self.sock, "--device", device],
+             str(Path(__file__).with_name("blender_scene.py")), "--", "--serve", self.sock, "--device", device]),
             env=blender_env(device, gpu), stdout=log, stderr=subprocess.STDOUT)
         for _ in range(7200):  # Blender's first start on a GPU compiles its kernels (minutes on a loaded machine)
             if os.path.exists(self.sock):

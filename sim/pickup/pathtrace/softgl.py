@@ -56,3 +56,18 @@ def blender_env(device, gpu=None):
     if os.environ.get("PATHTRACE_CUDA_CACHE"):
         env["CUDA_CACHE_PATH"] = os.environ["PATHTRACE_CUDA_CACHE"]
     return env
+
+
+NO_THP = (
+    "import ctypes, os, sys; ctypes.CDLL('libc.so.6').prctl(41, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])"
+)
+
+
+def no_thp(cmd):
+    """`cmd` run with transparent huge pages off (prctl PR_SET_THP_DISABLE, inherited, no privileges needed).
+    Blender's allocator asks for huge pages; on a machine whose memory is fragmented the kernel then compacts memory
+    at every fault: a bare `blender -b` took 150 s, all of it in the kernel, and the render processes spent 93% of
+    their time there with the GPU idle. Without huge pages it starts in 0.6 s."""
+    import sys
+
+    return [sys.executable, "-I", "-c", NO_THP, *cmd]

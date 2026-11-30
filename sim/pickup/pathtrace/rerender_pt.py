@@ -137,7 +137,7 @@ def main():
     args = ap.parse_args()
 
     from .looks import draw_look
-    from .softgl import blender_env
+    from .softgl import blender_env, no_thp
 
     src, out, work = Path(args.src), Path(args.out), Path(args.work)
     info = json.loads((src / "meta" / "info.json").read_text())
@@ -198,9 +198,9 @@ def main():
         jp.write_text(json.dumps(jobs))
         env = blender_env(args.device, gpu)
         log = open(work / "logs" / f"gpu{gpu}_slot{s}.log", "w")
-        procs.append(subprocess.Popen(
+        procs.append(subprocess.Popen(no_thp(
             [args.blender, "-b", "-t", str(args.threads), "--factory-startup", "--python",
-             str(Path(__file__).with_name("blender_scene.py")), "--", "--jobs", str(jp), "--device", args.device],
+             str(Path(__file__).with_name("blender_scene.py")), "--", "--jobs", str(jp), "--device", args.device]),
             env=env, stdout=log, stderr=subprocess.STDOUT))
     print(f"[pathtrace] {len(todo)} copies to render on {len(procs)} Blender processes "
           f"(GPUs {' '.join(args.gpus)}, {args.slots} each, {args.samples} spp)", flush=True)

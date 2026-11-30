@@ -3213,8 +3213,17 @@ and open-loop action error on 100 held-out demonstrations (sources 1900 to 1999)
 path-traced in held-out looks (`open_loop.py`).
 
 **Rendering it on a shared GPU** (2026-11-30, from 01:10 PST; machine B's load 200 to 900 on 256 cores, every GPU
-training). All 500 clean demonstrations replayed and exported (0 failed). Three things made the benchmark's 0.078 s
-per frame a poor guide here:
+training). All 500 clean demonstrations replayed and exported (0 failed). For three hours the render ran at a
+fraction of the benchmark, and the main cause was none of the three below: **transparent huge pages**. Blender's
+allocator (and numpy, for large arrays) asks the kernel for huge pages (`madvise(MADV_HUGEPAGE)`); with machine B's
+memory fragmented (hundreds of GB of page cache, swap in use) the kernel then compacts memory at each such fault. A
+bare `blender -b` took 150 s, 0.05 s of it in user space and 150 s in the kernel (strace: the last call before the
+stall is the `madvise`), and the render processes spent 93% of their CPU time in the kernel while the GPU read 0%.
+Run with huge pages off for the process tree (`prctl(PR_SET_THP_DISABLE)`, inherited, no privileges needed:
+`softgl.no_thp`, and the whole queue under the same wrapper), Blender starts in 0.6 s and the two processes hold the
+GPU at 90%: about 6 copies (1,050 frames of both cameras) a minute, 0.11 s per frame against the benchmark's 0.078 s
+alone on an idle GPU. Any process on this machine that allocates large buffers through numpy, PyTorch or jemalloc may
+be paying the same tax. Before that was found:
 - **Niceness.** At `nice 10` the Blender processes got one core each and the GPU sat at 0 to 16%: 1.7 s per image.
   At `nice 5` (the benchmark's), 0.33 s per frame of both cameras over two processes.
 - **Kernel compiles.** Cycles compiles its OptiX kernels for the features a scene uses, single-threaded, 4 to 24
