@@ -21,6 +21,7 @@ seed for every frame and both cameras of an episode), drawn from bank A or B.
 """
 
 import argparse
+import functools
 import hashlib
 import json
 import time
@@ -103,7 +104,9 @@ def scene_prompt(episode: int, bank: str):
     return room, surface, light, clutter, picks
 
 
-def build_prompt(meta, cam, control, bank):
+def build_prompt(meta, cam, control, bank, style="edit"):
+    if style == "edit" and control in ("rgb", "blur", "rgb_depth"):
+        return edit_prompt(meta, cam, control, bank)
     room, surface, light, clutter, _ = scene_prompt(meta["episode"], bank)
     objects = ", ".join("a small " + COLOURS.get(o, o) for o in meta["objects"])
     where = (
@@ -136,6 +139,30 @@ def build_prompt(meta, cam, control, bank):
     )
 
 
+def edit_prompt(meta, cam, control, bank):
+    """A short instruction that names what changes (materials, light, the background) and what must not (everything's
+    place): a long description of the scene made Qwen-Image-Edit compose a new scene of its own. The wrist camera's
+    own words: told of "the robot arm", FLUX.2-klein drew a whole arm into the wrist camera's background."""
+    room, surface, light, clutter, _ = scene_prompt(meta["episode"], bank)
+    extra = " The second image is the first one's depth map." if control == "rgb_depth" else ""
+    behind = f"{room}" + (f", with {clutter} far in the background" if clutter else "")
+    if cam == "wrist":
+        return (
+            f"Make this image look like a real photograph of the same scene.{extra} It is the view of a small camera "
+            f"on a robot's wrist: the two black gripper jaws at the bottom, a work surface below, no robot arm in "
+            f"view. Do not move, add, remove or resize the jaws or the small objects; keep their colours. Make the "
+            f"flat brown table {surface}, the dark area beyond it {behind}, and the light {light}. Photographic, "
+            f"natural camera noise, real shadows."
+        )
+    return (
+        f"Make this image look like a real photograph of the same scene.{extra} Do not move, add, remove or resize "
+        f"anything in the foreground: keep the camera, the robot arm's pose, its gripper and the small objects "
+        f"exactly where they are, with their colours. Make the arm look like real machined metal and plastic, the "
+        f"flat brown table {surface}, the dark background {behind}, and the light {light}. Photographic, natural "
+        f"camera noise, real shadows."
+    )
+
+
 NEGATIVE = "render, CGI, 3D render, cartoon, illustration, flat shading, plastic toy look, blurry, distorted, extra arms"
 SEG_RGB = np.array(
     [[40, 40, 40], [150, 100, 60], [128, 128, 128], [255, 255, 255], [255, 0, 0], [0, 160, 255], [200, 200, 200]],
@@ -143,13 +170,27 @@ SEG_RGB = np.array(
 )
 
 
+def _drawn(frame_dir, kind, cam, size):
+    """The input at `size`: as drawn if photo_inputs.py drew that size, else the 1024 drawing resized."""
+    ext = "npy" if kind == "depth" else "png"
+    p = frame_dir / f"{kind}_{cam}_{size}.{ext}"
+    src = p if p.exists() else frame_dir / f"{kind}_{cam}_1024.{ext}"
+    if kind == "depth":
+        d = np.load(src).astype(np.float32)
+        return d if src == p else np.array(Image.fromarray(d).resize((size, size), Image.BILINEAR))
+    img = Image.open(src)
+    if src != p:
+        img = img.resize((size, size), Image.NEAREST if kind == "seg" else Image.LANCZOS)
+    return img
+
+
 def control_images(frame_dir, cam, size, control):
-    rgb = Image.open(frame_dir / f"rgb_{cam}_{size}.png").convert("RGB")
+    rgb = _drawn(frame_dir, "rgb", cam, size).convert("RGB")
     if control == "rgb":
         return [rgb]
     if control == "blur":
         return [rgb.filter(ImageFilter.GaussianBlur(radius=size / 64))]
-    inv = 1.0 / np.maximum(np.load(frame_dir / f"depth_{cam}_{size}.npy").astype(np.float32), 1e-3)  # disparity
+    inv = 1.0 / np.maximum(_drawn(frame_dir, "depth", cam, size), 1e-3)  # disparity
     lo, hi = np.percentile(inv, 1), np.percentile(inv, 99.5)
     d8 = (255 * np.clip((inv - lo) / max(hi - lo, 1e-6), 0, 1)).astype(np.uint8)
     dimg = Image.fromarray(np.stack([d8] * 3, -1))
@@ -157,23 +198,34 @@ def control_images(frame_dir, cam, size, control):
         return [dimg]
     if control == "rgb_depth":
         return [rgb, dimg]
-    seg = np.array(Image.open(frame_dir / f"seg_{cam}_{size}.png"))
+    seg = np.array(_drawn(frame_dir, "seg", cam, size))
     return [dimg, Image.fromarray(SEG_RGB[seg])]
+
+
+REF_TOKENS = {"qwen": (1024 // 16) ** 2}  # the first reference image's tokens (Qwen: always 1024 x 1024)
 
 
 class SDEdit:
     """Start the denoising from the reference image's latents noised to sigma `strength` (both pipelines put the first
-    reference image's packed latents in the same token layout as the output's)."""
+    reference image's packed latents in the same token layout as the output's).
+
+    Region lock (`lock_mask`, `lock_until`): while the noise level is above `lock_until`, the latent tokens under the
+    mask (the arm, the gripper, the objects) are reset after every step to the reference's own latents noised to that
+    level, with the same noise the denoising started from; the rest (the table, the room) is generated freely. Below
+    `lock_until` the whole image is denoised together, so the locked parts take the photograph's materials and light
+    while their outline is the simulator's."""
 
     def __init__(self, pipe, kind):
         self.pipe, self.kind, self.strength = pipe, kind, None
-        self.latents = self.image_latents = None
+        self.lock_mask, self.lock_until = None, 0.0
+        self.latents = self.image_latents = self.noise = None
         orig_prep = pipe.prepare_latents
         orig_set = pipe.scheduler.set_timesteps
 
         def prep(*a, **k):
             out = orig_prep(*a, **k)
             self.latents = out[0]
+            self.noise = out[0].clone()
             if kind == "qwen":
                 self.image_latents = out[1]
             return out
@@ -189,6 +241,7 @@ class SDEdit:
 
             pipe.prepare_image_latents = prep_img
 
+        @functools.wraps(orig_set)  # the pipelines read its signature (does it take sigmas?)
         def set_timesteps(*a, **k):
             orig_set(*a, **k)
             if self.strength is None or self.strength >= 1:
@@ -201,20 +254,68 @@ class SDEdit:
             s.num_inference_steps = keep
             sigma0 = float(s.sigmas[0])
             lat = self.latents
-            img = self.image_latents[:, : lat.shape[1]].to(lat.dtype)
-            lat.mul_(sigma0).add_((1 - sigma0) * img)
+            lat.mul_(sigma0).add_((1 - sigma0) * self.reference(lat))
 
         pipe.scheduler.set_timesteps = set_timesteps
 
+    def reference(self, lat):
+        """The first reference image's packed latents on the output's token grid. Qwen encodes every reference at
+        1024 x 1024 (its VAE_IMAGE_SIZE) whatever the output's size: its tokens are then resampled (area) to the
+        output's grid; taking the first tokens instead drew the image's top rows across the whole frame."""
+        n_ref = REF_TOKENS.get(self.kind, lat.shape[1])
+        img = self.image_latents[:, :n_ref].to(lat.dtype)
+        if n_ref != lat.shape[1]:
+            g, h = int(round(n_ref**0.5)), int(round(lat.shape[1] ** 0.5))
+            grid = img.reshape(img.shape[0], g, g, -1).permute(0, 3, 1, 2)
+            grid = torch.nn.functional.interpolate(grid.float(), size=(h, h), mode="area").to(lat.dtype)
+            img = grid.permute(0, 2, 3, 1).reshape(img.shape[0], h * h, -1)
+        return img
 
-def load(model, device, offload=False):
+    def callback(self, pipe, i, t, kw):
+        """After step i: lock the masked tokens (see the class)."""
+        if self.lock_mask is None:
+            return kw
+        s = pipe.scheduler
+        sigma = float(s.sigmas[min(i + 1, len(s.sigmas) - 1)])
+        if sigma <= self.lock_until:
+            return kw
+        lat = kw["latents"]
+        img = self.reference(lat)
+        assert self.lock_mask.numel() == lat.shape[1], "the lock mask must match the latent tokens"
+        m = self.lock_mask.to(lat.device, lat.dtype)[None, :, None]
+        kw["latents"] = m * ((1 - sigma) * img + sigma * self.noise) + (1 - m) * lat
+        return kw
+
+
+def token_mask(seg, tokens, classes=(2, 3, 4, 5, 6)):
+    """The packed latent tokens (row-major on a square grid) with any pixel of `classes`: arm, gripper, target, other
+    objects, hand."""
+    n = int(round(tokens**0.5))
+    keep = np.isin(seg, classes).astype(np.float32)
+    k = seg.shape[0] // n
+    pooled = keep[: n * k, : n * k].reshape(n, k, n, k).max(axis=(1, 3))
+    return torch.from_numpy(pooled.reshape(-1))
+
+
+def load(model, device, offload=False, fp8=True):
+    """`fp8`: the transformer's and the text encoder's linear layers stored in float8 and computed in bfloat16 (Qwen's
+    transformer always: 41 GB in bfloat16), so that a pipeline fits beside a training run without CPU offload (which
+    cost 35 s per image on a loaded machine)."""
     from diffusers import Flux2KleinPipeline, QwenImageEditPlusPipeline
+    from diffusers.hooks import apply_layerwise_casting
 
     if model == "qwen":
         pipe = QwenImageEditPlusPipeline.from_pretrained("Qwen/Qwen-Image-Edit-2511", torch_dtype=torch.bfloat16)
         pipe.transformer.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
     else:
         pipe = Flux2KleinPipeline.from_pretrained("black-forest-labs/FLUX.2-klein-9B", torch_dtype=torch.bfloat16)
+        if fp8:
+            pipe.transformer.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+    if fp8:
+        apply_layerwise_casting(
+            pipe.text_encoder, storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16,
+            skip_modules_pattern=("embed", "norm", "lm_head", "visual"),
+        )
     if offload:  # each part on the GPU only while it runs (the text encoder leaves before the transformer comes)
         pipe.enable_model_cpu_offload()
     else:
@@ -242,7 +343,15 @@ def main():
     ap.add_argument("--limit", type=int, default=None, help="only the first N frames")
     ap.add_argument("--every", type=int, default=1, help="every Nth frame")
     ap.add_argument("--cams", nargs="+", default=["front", "wrist"])
+    ap.add_argument(
+        "--lock",
+        type=float,
+        default=None,
+        help="region lock: the arm, gripper and objects held to the render until the noise falls to this level",
+    )
+    ap.add_argument("--prompt_style", choices=("edit", "describe"), default="edit")
     ap.add_argument("--offload", action="store_true", help="model CPU offload (less GPU memory, slower)")
+    ap.add_argument("--bf16", action="store_true", help="keep the weights in bfloat16 (more GPU memory; see load)")
     ap.add_argument("--salt", type=int, default=0, help="changes every episode's seed")
     args = ap.parse_args()
 
@@ -251,7 +360,7 @@ def main():
     steps = args.steps or (30 if args.model == "qwen" else 4)
     device = "cuda"
     t0 = time.time()
-    pipe = load(args.model, device, args.offload)
+    pipe = load(args.model, device, args.offload, not args.bf16)
     sd = SDEdit(pipe, args.model)
     sd.strength = args.strength
     print(f"[repaint] {args.model} loaded in {time.time() - t0:.0f}s; {len(frames)} frames x {len(args.cams)} cams")
@@ -265,10 +374,14 @@ def main():
         for cam in args.cams:
             if (od / f"{cam}_224.png").exists():
                 continue
-            prompt = build_prompt(meta, cam, args.control, args.bank)
+            prompt = build_prompt(meta, cam, args.control, args.bank, args.prompt_style)
             images = control_images(fd, cam, args.size, args.control)
             seed = seed_of(meta["episode"], args.bank, args.salt)
             g = torch.Generator(device).manual_seed(seed)
+            if args.lock is not None:
+                seg = np.array(_drawn(fd, "seg", cam, args.size))
+                sd.lock_mask = token_mask(seg, (args.size // 16) ** 2)
+                sd.lock_until = args.lock
             torch.cuda.synchronize()
             t = time.time()
             if args.model == "qwen":
@@ -277,6 +390,7 @@ def main():
                     prompt=prompt,
                     negative_prompt=NEGATIVE,
                     true_cfg_scale=args.cfg if args.cfg is not None else 4.0,
+                    callback_on_step_end=sd.callback,
                     num_inference_steps=steps,
                     height=args.size,
                     width=args.size,
@@ -287,6 +401,7 @@ def main():
                     image=images,
                     prompt=prompt,
                     guidance_scale=args.cfg if args.cfg is not None else 1.0,
+                    callback_on_step_end=sd.callback,
                     num_inference_steps=steps,
                     height=args.size,
                     width=args.size,
@@ -297,11 +412,16 @@ def main():
             times.append(dt)
             img = img.convert("RGB").resize((args.size, args.size), Image.LANCZOS)
             img.save(od / f"{cam}_{args.size}.png")
-            for s in (448, 224):
+            for s in sorted({1024, 448, 224} - {args.size}, reverse=True):  # 1024 for the check's SAM
                 img.resize((s, s), Image.LANCZOS).save(od / f"{cam}_{s}.png")
             (od / f"{cam}.json").write_text(json.dumps(dict(prompt=prompt, seed=seed, seconds=round(dt, 2))))
         print(f"[repaint] {fd.relative_to(inputs)} ({np.mean(times) if times else 0:.1f} s/image)", flush=True)
-    summary = dict(images=len(times), mean_s=float(np.mean(times)) if times else None, total_s=time.time() - t0)
+    summary = dict(
+        images=len(times),
+        mean_s=float(np.mean(times)) if times else None,
+        total_s=time.time() - t0,
+        peak_gb=round(torch.cuda.max_memory_allocated() / 1e9, 1),
+    )
     (out / "timing.json").write_text(json.dumps(summary))
     print(f"[repaint] done: {summary}")
 
