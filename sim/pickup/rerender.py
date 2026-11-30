@@ -384,7 +384,11 @@ def _actions_job(args):
         states = np.array(table["state"].to_pylist(), dtype=np.float32)
         actions = np.array(table["action"].to_pylist(), dtype=np.float32)
         noise = ActionNoise(seed, sigma, quiet) if sigma > 0 else None
-        frames = _REPLAYER.trajectory(seed, states, actions, noise=noise, tail=tail)
+        try:
+            frames = _REPLAYER.trajectory(seed, states, actions, noise=noise, tail=tail)
+        except RuntimeError as e:  # an episode that does not reproduce: left out of the copies, counted
+            results.append(dict(skipped=seed, reason=str(e)))
+            continue
         results += _render_copies(index, entry, seed, frames, table, out, copies, looks)
     return results
 
@@ -480,7 +484,12 @@ def main():
         for i, res in enumerate(pool.imap_unordered(job, jobs)):
             new.extend(res)
             print(f"[rerender] {i + 1}/{len(jobs)} chunks, {len(new)} copies, {time.time() - t0:.0f}s", flush=True)
-    if len(new) != args.copies * len(entries):  # e.g. the rounds started from the wrong seed: nothing matched
+    skipped = [r for r in new if "skipped" in r]
+    new = [r for r in new if "skipped" not in r]
+    if skipped:
+        print(f"[rerender] {len(skipped)} episodes did not reproduce and have no copies: {[r['skipped'] for r in skipped]}")
+        (out / "meta" / "skipped.json").write_text(json.dumps(skipped, indent=1))
+    if len(new) != args.copies * (len(entries) - len(skipped)):  # e.g. the rounds started from the wrong seed: nothing matched
         raise RuntimeError(
             f"{len(new)} copies drawn for {len(entries)} episodes x {args.copies}: wrong --collect_seed?"
         )
