@@ -18,10 +18,10 @@ PY=${PHOTO_PY:-.venv/bin/python}
 declare -A SETTINGS=(
   [klein_lock90]="--model klein --control rgb --steps 16 --lock 0.9"
   [klein_lock90_t97]="--model klein --control rgb --steps 16 --lock 0.9 --lock_table 0.97"
-  [klein_lock80_t97]="--model klein --control rgb --steps 16 --lock 0.8 --lock_table 0.97"
-  [klein_lock95_t97]="--model klein --control rgb --steps 16 --lock 0.95 --lock_table 0.97"
+  [klein_lock90_t985]="--model klein --control rgb --steps 16 --lock 0.9 --lock_table 0.985"
+  [klein_lock80]="--model klein --control rgb --steps 16 --lock 0.8"
+  [qwen_lock90]="--model qwen --control rgb --size 512 --steps 20 --lock 0.9 --offload"
   [qwen_lock90_t97]="--model qwen --control rgb --size 512 --steps 20 --lock 0.9 --lock_table 0.97 --offload"
-  [qwen_lock80_t97]="--model qwen --control rgb --size 512 --steps 20 --lock 0.8 --lock_table 0.97 --offload"
   [klein_rgb]="--model klein --control rgb"
   [klein_blur]="--model klein --control blur"
   [klein_depth]="--model klein --control depth"
@@ -29,12 +29,12 @@ declare -A SETTINGS=(
   [klein_rgb_depth]="--model klein --control rgb_depth"
 )
 declare -A EVERY=(
-  [klein_lock90]=18 [klein_lock90_t97]=18 [klein_lock80_t97]=18 [klein_lock95_t97]=18
-  [qwen_lock90_t97]=27 [qwen_lock80_t97]=27
-  [klein_rgb]=18 [klein_blur]=18 [klein_depth]=18 [klein_depth_seg]=18 [klein_rgb_depth]=18
+  [klein_lock90]=18 [klein_lock90_t97]=18 [klein_lock90_t985]=18 [klein_lock80]=18
+  [qwen_lock90]=27 [qwen_lock90_t97]=27
+  [klein_rgb]=36 [klein_blur]=36 [klein_depth]=36 [klein_depth_seg]=36 [klein_rgb_depth]=36
 )
-ORDER=(klein_lock90 klein_lock90_t97 qwen_lock90_t97 klein_lock80_t97 qwen_lock80_t97 klein_lock95_t97 klein_rgb klein_blur
-  klein_depth klein_depth_seg klein_rgb_depth)
+ORDER=(klein_lock90 klein_lock90_t97 qwen_lock90 klein_lock90_t985 klein_lock80 klein_rgb klein_depth klein_depth_seg
+  klein_blur klein_rgb_depth)
 NAMES=("$@")
 [ ${#NAMES[@]} -eq 0 ] && NAMES=("${ORDER[@]}")
 mkdir -p "$PHOTO_OUT"

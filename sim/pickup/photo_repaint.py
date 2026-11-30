@@ -163,9 +163,10 @@ def edit_prompt(meta, cam, control, bank):
     return (
         f"Make this image look like a real photograph of the same scene.{extra} Do not move, add, remove or resize "
         f"anything in the foreground: keep the camera, the robot arm's pose, its gripper and the small objects "
-        f"exactly where they are, with their colours. Make the arm look like real machined metal and plastic, the "
-        f"flat brown table {surface}, the dark background {behind}, and the light {light}. Photographic, natural "
-        f"camera noise, real shadows."
+        f"exactly where they are, with their colours. There is exactly one robot arm: draw no other arm or arm part "
+        f"and nothing new on the bench. Make the arm look like real machined metal and plastic, the flat brown table "
+        f"{surface}, the dark background {behind}, and the light {light}. Photographic, natural camera noise, real "
+        f"shadows."
     )
 
 

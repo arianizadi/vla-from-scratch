@@ -19,7 +19,7 @@ For each frame and camera (photo_inputs.py's masks, photo_repaint.py's repaints)
     simulator's renders score it too).
 
 A repaint is accepted when the target's IoU at 448 reaches --iou's second value (default 0.75) and it moves no more
-than --max_px pixels at 224 (default 2), the tool's outline moves no more than --max_px (edge_shift: gradient
+than --max_px pixels at 224 (default 1.5: a 2-pixel shift fails), the tool's outline moves no more than --max_px (edge_shift: gradient
 correlation, since SAM's extent on the arm differs between a render and a photograph of the same pose), and nothing
 new on the bench has the target's colour (lookalikes: a second hex nut, red handles beside a red cube).
 
@@ -306,12 +306,22 @@ def main():
     ap.add_argument("--inputs", required=True)
     ap.add_argument("--repaints", nargs="+", required=True)
     ap.add_argument("--iou", type=float, nargs=2, default=[0.85, 0.75], help="tool, target IoU at 448")
-    ap.add_argument("--max_px", type=float, default=2.0, help="largest shift at 224 accepted")
+    ap.add_argument("--max_px", type=float, default=1.5, help="largest shift at 224 accepted (a 2 px shift fails)")
+    ap.add_argument("--rescore", action="store_true", help="only the verdicts again, from each check.json's rows")
     ap.add_argument("--gen_size", type=int, default=1024)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--set", default="frames", help="frames, or clips (a video generator's repaints)")
     args = ap.parse_args()
     inputs = Path(args.inputs)
+    if args.rescore:
+        for rep in map(Path, args.repaints):
+            d = json.loads((rep / "check.json").read_text())
+            for r in d["rows"]:
+                r["accepted"] = accepted(r, *args.iou, args.max_px)
+            d["summary"] = summarize(d["rows"]) | dict(flicker=d["summary"].get("flicker", {}))
+            (rep / "check.json").write_text(json.dumps(d, indent=1))
+            print(rep.name, {c: round(d["summary"][c]["accepted"], 2) for c in ("front", "wrist", "all")})
+        return
     ck = Checker(args.device)
     for rep in map(Path, args.repaints):
         rows = []

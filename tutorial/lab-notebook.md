@@ -2860,15 +2860,81 @@ wide at 224) and 0.99 (wrist), tool 0.47 to 0.52. The check also records DINOv2 
 tool's patches, a CLIP photo-against-render score, and flicker on the clips.
 
 **Generators and licences.** Qwen-Image-Edit-2511 (Apache-2.0); FLUX.2-klein-9B (**FLUX Non-Commercial License**:
-research only, nothing trained on its images can be used commercially); SAM 2.1 (Apache-2.0); CLIP ViT-B/32 (MIT);
+research only, so it makes only the cross-generator evaluation set, never training data); SAM 2.1 (Apache-2.0); CLIP ViT-B/32 (MIT);
 Cosmos3-Nano-Sim-Transfer (OpenMDW-1.1, commercial use allowed). Cosmos3-Nano-Sim-Transfer does not run in diffusers
 (its pipeline exists only in vLLM-Omni and SGLang servers, which need Docker here): it needs NVIDIA's cosmos-framework
 (installed in its own environment, not yet run). For the generated-room track: FlashWorld is CC BY-NC-SA, and every
 HunyuanWorld licence forbids using its outputs to improve another model, so their scenes cannot train a policy.
 
-**Status.** Every GPU on machine B is held by training runs; no repaint has run yet. The sweep
-(`sim/pickup/scripts/photo_sweep.sh`: the render, its blur, its depth, depth with segmentation, render with depth;
-SDEdit strengths 0.6 and 0.8; both generators; 24 frames, both cameras) waits for a free GPU.
+**The check, made to measure the geometry and not SAM** (the numbers above are its first version). Three changes,
+each from a failure seen on the first repaints: (1) of SAM's three proposals per prompt, the one nearest the
+simulator's mask is taken, on the render and on the repaint alike (with one proposal SAM took the whole arm for the
+hand on photographs and the hand alone on renders of the same pose: 6 to 12 px "shifts" of a part that had not moved);
+(2) the tool (the last link with the gripper) is located by its outline, not by SAM: the shift that best lines up the
+repaint's gradient magnitude with the render's inside the tool's widened mask, by normalised correlation
+(`edge_shift`); (3) **lookalikes**: blobs on the bench, 0.3 to 4 times the target's area, within 12 CIELAB units of the
+target's colour in the repaint, that the simulator does not have (a second hex nut; red screwdriver handles beside a
+red cube). Accepted: the tool's outline and the target each within 1.5 px at 224, the target's IoU 0.75 or more, no
+lookalike. On 12 frames, both cameras, as rendered and shifted:
+
+| | accepted | tool outline shift, px | target shift, px |
+|---|---|---|---|
+| as rendered | 24/24 | 0.0 | 0.0 |
+| shifted 2 px | 0/24 | 2.0 | 1.9 |
+| shifted 4 px | 0/24 | 4.0 | 2.5 (front), 3.9 (wrist) |
+
+**First repaints: what failed** (2 frames each, both cameras, on a GPU shared with a training run; seconds per image
+on that shared GPU):
+
+- **From noise, the render as the edit's input**, any prompt: a realistic photograph of *another* scene (a different
+  arm, the objects elsewhere). Qwen-Image-Edit-2511 at 1024 px and 30 steps, 246 to 279 s per image with CPU
+  offload; FLUX.2-klein at 1024 px and 4 steps, 74 to 90 s with offload. A long scene description made it worse; a
+  short edit instruction did not fix it.
+- **SDEdit** (the denoising started from the render's latents noised to a level): both models' schedules are shifted
+  towards high noise (FLUX.2-klein's 8 steps at 1024 px: 1.00, 0.99, 0.97, 0.94, 0.91, 0.85, 0.76, 0.58), so a start at
+  0.7 or 0.92 left one to three steps and **returned the render almost unchanged** (48 s per image with offload).
+  Qwen at 512 px first drew stripes: it encodes its reference at 1024 x 1024 whatever the output size, and the first
+  tokens were taken as the output's grid (fixed: the reference resampled to the output's grid).
+- **CPU offload** cost about 35 s per image on the loaded machine; the weights are now stored in float8 (the
+  transformer and the text encoder) and stay on the GPU: FLUX.2-klein 21.3 GB at peak, 20 to 24 s per image at 8 steps.
+  Qwen in float8 without offload took 30.4 GB and ran out of memory beside the training run; it keeps the offload.
+
+**What works: the region lock** (`photo_repaint.py --lock`). The denoising starts from noise, but after every step the
+latent tokens under the arm, the gripper and the objects (any pixel of them in the token's 16 x 16) are reset to the
+render's own latents noised to the present level, with the noise the run started from, until the level falls to
+`--lock`; then the whole image is denoised together, so the locked parts take the photograph's materials and light
+while their outline stays the simulator's. The bench and the room are generated freely. On the wrist camera, the words
+"the robot arm" made FLUX.2-klein draw a whole arm in the background; the wrist prompt names only the jaws now.
+
+**Sweep, version 1** (FLUX.2-klein-9B, 16 steps, bank A; the frames every 18th of the 216 and every 9th for the first;
+both cameras; medians; CLIP photo probability of the simulator's own frames: 0.03 front, 0.01 wrist):
+
+| Setting | images | accepted (front / wrist) | tool outline shift, px (p90) | target IoU / shift, px, front | lookalikes, front | CLIP photo probability (front / wrist) | s per image |
+|---|---|---|---|---|---|---|---|
+| lock 0.9 | 40 | 30% / 85% | 0.0 (0.0) | 0.70 / 0.59 | 25% | 0.99 / 1.00 | 55 |
+| lock 0.9, the bench's outline to 0.97 | 24 | 83% / 92% | 0.0 (0.0) | 0.94 / 0.10 | 17% | 0.12 / 0.51 | 43 |
+
+The tool never moved (0.0 px in every image of both settings): the lock holds the arm and the gripper exactly. The
+target moves little; the front camera's failures are the target's IoU (an object about 10 pixels wide at 224 whose
+edges the repaint softens) and lookalikes. Holding the bench's outline to 0.97 doubles the acceptance and costs most of
+the realism: the bench keeps the simulator's flat brown (its colour is in the latents' low frequencies, held through
+the first steps). Two failures the check does not count, seen in the gallery: with the bench free, the wrist camera's
+bench sometimes becomes a wall (a pegboard where the simulator has the bench, 1 of 8 frames in the gallery), and the
+front camera sometimes draws the arm's links that are out of the render's view across the bench (2 of 8). A depth
+check of the repaint (a metric depth model on the photograph against the simulator's depth) would count the first; the
+front prompt now says there is one arm.
+
+Gallery and film of version 1 for the user (not in the repo: FLUX.2-klein is non-commercial and kept for evaluation):
+`vla-ar4-04-repaint-v1-klein-region-lock.mp4` and `.png` (sim front and wrist, then the repaint, labelled with the
+check's verdict).
+
+**Status.** The sweep goes on (Qwen with the lock, the bench at 0.985, lock 0.8, and from noise: the render, its
+depth, depth with segmentation, its blur, render with depth). Cosmos3-Nano-Sim-Transfer did not start: its layer
+streaming refuses a causal model ("CPU offload requires non-causal two_way attention"), and in full it needs about 37 GB,
+more than the shared GPU has free; it waits for a GPU of its own. At 40 to 90 s per image on one shared GPU, repainting
+a training set frame by frame (2000 episodes, about 350,000 images of both cameras) would take thousands of GPU-hours:
+the training data of phase B has to come from a cheaper route (generated rooms drawn as 3D splats, or a few-step video
+model), with the frame-by-frame repaints as the realism reference and the held-out test.
 
 
 **Operations, 2026-11-30.** One GPU of machine B developed a hardware fault ("requires reset", not fixable without

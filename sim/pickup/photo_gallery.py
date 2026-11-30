@@ -51,10 +51,12 @@ def tile(path, size, text, colour=(255, 255, 255)):
 def verdict_text(v):
     if not v:
         return "", (255, 255, 255)
-    g, t = v["parts"].get("gripper", {}), v["parts"].get("target", {})
-    s = f"g {g.get('iou448', float('nan')):.2f} t {t.get('iou448', float('nan')):.2f}"
-    if "grip_to_target_err_px224" in v:
-        s += f" d {v['grip_to_target_err_px224']:.1f}px"
+    t = v["parts"].get("target", {})
+    s = f"tool {v.get('edge_shift_px224_tool', float('nan')):.1f}px"
+    if t:
+        s += f" tgt {t.get('iou448', float('nan')):.2f}/{t.get('shift_px224', float('nan')):.1f}px"
+    if v.get("lookalikes"):
+        s += f" look {v['lookalikes']}"
     return s, ((120, 255, 120) if v["accepted"] else (255, 110, 110))
 
 
@@ -63,7 +65,7 @@ def row(inputs, reps, frame, size, cams=("front", "wrist")):
     for rep, vs in reps:
         for c in cams:
             txt, col = verdict_text(vs.get((frame, c)))
-            tiles.append(tile(rep / frame / f"{c}_448.png", size, f"{rep.name[:18]} {c} {txt}", col))
+            tiles.append(tile(rep / frame / f"{c}_448.png", size, f"{rep.name[:12]} {c[0]} {txt}", col))
     w = Image.new("RGB", (size * len(tiles), size))
     for i, t in enumerate(tiles):
         w.paste(t, (i * size, 0))
