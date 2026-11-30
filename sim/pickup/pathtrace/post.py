@@ -1,7 +1,7 @@
 """The camera after the lens: what turns Cycles' linear radiance into an 8-bit JPEG a real camera would have sent.
 
-Per camera and episode (looks.camera_pipeline draws the settings): auto-exposure (the episode's first frame brought to
-a mid-grey key, then the AE's error in stops), auto-white-balance's error per channel, lens distortion (the wrist
+Per camera and episode (looks.camera_pipeline draws the settings): auto-exposure (each frame's centre-weighted mean
+brought to a mid-grey key with a lag, then the AE's error in stops), auto-white-balance's error per channel, lens distortion (the wrist
 camera's barrel distortion that calibration leaves), vignetting, sensor noise (photon shot noise and read noise, both
 scaled by the gain), a tone curve (gamma and a little S-curve), 8-bit quantisation and JPEG at the camera's quality.
 """
@@ -16,11 +16,33 @@ FULL_WELL = 3000.0  # electrons at full scale for a small-sensor camera at unit 
 LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 
 
-def exposure_scale(first_frame):
-    """The auto-exposure's gain from an episode's first linear frame: its luminance's mean, clipped highlights
-    discounted (the geometric mean of the brightest-clipped image is what most AE meters approximate)."""
-    lum = np.clip(first_frame.astype(np.float32) @ LUMA, 1e-4, None)
-    return KEY / float(np.exp(np.mean(np.log(lum))) * 1.6)
+AE_SPEED = 0.25  # the share of the way to its new target the auto-exposure moves each frame (a camera's AE lags)
+
+
+def _centre_weights(h, w):
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    r2 = ((xx - (w - 1) / 2) ** 2 + (yy - (h - 1) / 2) ** 2) / ((w / 2) ** 2 + (h / 2) ** 2)
+    return np.exp(-r2 / 0.5)
+
+
+def exposure_scale(frame):
+    """The auto-exposure's target gain for a linear frame: a centre-weighted geometric mean of its luminance brought
+    to the KEY grey (what a camera's AE meter approximates)."""
+    lum = np.clip(frame.astype(np.float32) @ LUMA, 1e-4, None)
+    wts = _centre_weights(*lum.shape)
+    return KEY / float(np.exp(np.sum(wts * np.log(lum)) / np.sum(wts)))
+
+
+class AutoExposure:
+    """A camera's AE over an episode: set on the first frame, then following each frame's target with a lag."""
+
+    def __init__(self):
+        self.scale = None
+
+    def __call__(self, frame):
+        target = exposure_scale(frame)
+        self.scale = target if self.scale is None else self.scale * (target / self.scale) ** AE_SPEED
+        return self.scale
 
 
 def distort(img, k1, k2):
@@ -68,7 +90,7 @@ def jpeg(img, quality):
 
 
 def episode_images(linear_frames, p, seed):
-    """Every frame of one camera of one episode: the auto-exposure set on the first frame and held."""
+    """Every frame of one camera of one episode, through the camera's lagging auto-exposure."""
     rng = np.random.default_rng(seed)
-    scale = exposure_scale(linear_frames[0])
-    return [camera(f, p, scale, rng) for f in linear_frames]
+    ae = AutoExposure()
+    return [camera(f, p, ae(f), rng) for f in linear_frames]

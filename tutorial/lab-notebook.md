@@ -2945,6 +2945,73 @@ own; Ray's start timed out under a machine load of 200 to 400 (its dashboard age
 `RAY_raylet_start_wait_time_s=600 RAY_agent_register_timeout_ms=600000` (up in 43 s); MuJoCo's EGL device query hung
 machine-wide for about 40 minutes (05:08 to 05:47 UTC), stalling every evaluator.
 
+## Path-traced frames
+
+Started 2026-11-29 (PST), machine B. The question: do demonstrations drawn by a path tracer, with real materials,
+real rooms' light and a real camera's faults, give a policy that holds better on benches and cameras it has not seen
+(13 to 19 points below the trained ones on the AR4's report card), and later on the real arm, than the rasterised
+looks it trains on now? The counter-evidence is taken seriously: Drift (arXiv 2611.31588) found a frozen DINOv3 on
+rasterised renders already transfers to a real robot. So the comparison is at equal frame counts, with seeds.
+
+**Method** (`sim/pickup/pathtrace/`). Nothing about the physics changes: each recorded episode is replayed in MuJoCo
+from its recorded commands (its states checked bit for bit at every frame, as `rerender.py --from_actions` does), and
+at every frame the pose of every geom MuJoCo draws (groups 0 to 2: the arm's links from the model the collection was
+made with, the jaws and pads, the objects, the bench, the floor) and both cameras' poses and fields of view are
+exported (`export.py`). Blender 4.5 LTS builds one object per geom from MuJoCo's own compiled meshes and primitives
+and animates them one keyframe per control step, so the scene is the simulator's scene, frame by frame
+(`blender_scene.py`). Each episode then draws a look (`looks.py`): one of 30 training (10 held-out) indoor HDRIs from
+Poly Haven, turned and scaled, and 0 to 3 area lights at 2700 to 6500 K; the bench as one of 16 training (6 held-out)
+ambientCG wood, plastic, fabric, leather or marble sets, a self-healing cutting mat or a plain laminate; the floor (8
+and 2 sets); the arm's parts by their simulator colour as blue anodised aluminium, bead-blasted or brushed aluminium
+(the metal sets' roughness and relief, never their paint), white powder coat or print, black anodised parts and
+rubber pads; the objects keep their simulator hue (the instruction names it), as plastic, painted or anodised metal;
+leaves, where there are any, with subsurface scattering. Cycles path-traces it with the OptiX denoiser, with depth of
+field (the wrist camera an OAK-D S2 colour sensor focused on the target, the front a small-sensor camera), and motion
+blur over an exposure of 4 to 25 ms ending at the frame. The camera after the lens is numpy (`post.py`): a lagging
+centre-weighted auto-exposure with its error (±0.35 stops), auto-white-balance error per channel, the wrist lens's
+barrel distortion (k1 -0.02 to -0.10), vignetting, shot and read noise by gain, a tone curve and JPEG at 80 to 95.
+The HDRI and material packs are CC0 (`fetch_assets.py`, 254 MB of HDRIs and 224 MB of textures, on the machine only,
+never in git); a quarter of each kind is held out by name.
+
+**Alignment** (`align.py`). MuJoCo renders its segmentation and Blender the same frames with every geom an emitter
+of its own index, sampled at the pixel's centre; the masks of the gripper (base, jaws, pads) and of the episode's
+target are compared. On the private model, 5 episodes (0, 7, 19, 101, 555), every 15th frame and the last, both
+cameras, 74 images: the whole image's ids agree in 99.988% of pixels (lowest 99.88%); the gripper IoU 0.995, its
+centroid at most 0.34 px off (mean 0.06), 95% of its boundary within 1 px in every image (mean 0.03 px); the target
+IoU 0.992, centroid at most 0.59 px off, boundary within 0.7 px; the best integer shift is (0, 0) in every image. On
+the public stand-in, 3 episodes, 42 images: IoU 1.000 for both, 0 px. **Within 1 px at 224, as asked.** Two things
+had to match MuJoCo's rasteriser for that, and one of them is an artefact of the rasterised training data:
+
+- **The near plane.** MuJoCo clips at 5.4 cm (0.01 of the model's extent) and culls back faces. When the wrist camera
+  comes within 5 cm of the bench (it does, at every grip), MuJoCo clips the bench's top, the camera's rays start
+  inside the 4 cm slab, the bottom face is culled, and **the rasterised wrist image shows the floor through the
+  bench**. Before emulating both, the wrist ids agreed in 48 to 97% of pixels. The id check now emulates them; the
+  path-traced images do not: a real lens sees the bench 3 cm away (near clip 1 mm).
+- **The floor.** MuJoCo's plane is infinite (drawn to the far plane); the path-traced floor is a room's (12 m), the
+  HDRI's room beyond it. Only the id check scales it out.
+
+A field of view bug was caught by eye, not by the check: Blender keeps the focal length when the sensor size changes,
+so setting a real sensor for the depth of field narrowed the view five times. The check ran before the optics were
+set; the field of view is now set again after the sensor.
+
+**A replay found order-dependent.** With the current code, an episode of a 6-episode stand-in collection (seed 1)
+replayed after another one in the same process leaves its recorded states at frame 19; replayed first it reproduces,
+and a fresh environment in the same process does not help, so something process-wide carries over. The pick sets'
+own replays (the code they were drawn with) were not affected here (5 of 5 in sequence), and every exported frame is
+checked against the recorded state; the cause is not found yet.
+
+**Cost** (one L40S, one Blender process, 224 px, front and wrist, the six pick episodes 40 to 45, 530 frames; jobs
+after the first): 0.031 s per image at 16 samples per pixel, 0.039 s at 32, 0.048 s at 64, so 0.061, 0.078 and 0.097
+s per frame of both cameras. The first render on a machine compiles OptiX's kernels (about 5 minutes, cached). Cycles
+on the CPU, for comparison: 0.7 to 1.3 s per image at 16 spp with 16 threads on the loaded machine, 20 to 40 times
+slower, and its first call probed every GPU (48 s) until Blender was given none. **A million frames** (both cameras)
+at 32 spp: 21.7 GPU-hours (17.0 at 16 spp, 26.9 at 64), 2.7 hours on 8 GPUs. Two Blender processes on one GPU were
+not measured: another run took the GPU in the middle of the measurement and it was stopped. The camera pipeline and
+JPEG run on the CPU beside it. The full pick data (2000 clean and 2000 DART demonstrations, 364,021 frames) in three
+path-traced copies is 1.09M frames, 23.7 GPU-hours; the first 500 of each in three copies, 275,000 frames, 6.0
+GPU-hours. Films for the user (not in the repo): `vla-ar4-03-pathtraced-vs-mujoco-spp.mp4`, demonstration 40 as
+MuJoCo draws it and path-traced at 16, 32 and 64 spp in one training look.
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |

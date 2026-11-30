@@ -66,7 +66,7 @@ def arm_material(rng, part, rgba, metal_pool):
         return dict(kind="plain", colour=(0.02, 0.02, 0.02), roughness=float(rng.uniform(0.6, 0.9)))
     if part in ("jaw", "camera") or lum < 0.02:  # black anodised parts and plastic
         if rng.random() < 0.5:
-            return dict(kind="plain", colour=(0.015, 0.015, 0.017), metallic=1.0, roughness=float(rng.uniform(0.3, 0.5)))
+            return dict(kind="plain", colour=(0.03, 0.03, 0.033), metallic=1.0, roughness=float(rng.uniform(0.4, 0.6)))
         return dict(kind="plain", colour=(0.02, 0.02, 0.022), roughness=float(rng.uniform(0.35, 0.7)), noise_bump=0.1)
     hsv = colorsys.rgb_to_hsv(*np.clip(rgba[:3], 0, 1))
     if hsv[1] > 0.3:  # a coloured part: anodised aluminium in the simulator's hue
@@ -75,12 +75,15 @@ def arm_material(rng, part, rgba, metal_pool):
     if lum > 0.3:  # a white part: powder coat or printed plastic
         return dict(kind="plain", colour=_jitter_colour(rng, rgba[:3], 0.1, 0.3), roughness=float(rng.uniform(0.3, 0.6)),
                     coat=float(rng.uniform(0, 0.3)), noise_bump=float(rng.uniform(0, 0.15)))
-    # grey: bare or brushed aluminium
+    # grey: bead-blasted or brushed aluminium (a metal texture set gives its roughness and relief, never its colour:
+    # the sets include painted and rusted metal)
+    grey = float(rng.uniform(0.55, 0.8))
+    colour = (grey, grey, grey * float(rng.uniform(0.98, 1.03)))
     if metal_pool and rng.random() < 0.5:
-        return _textured(rng, _pick(rng, metal_pool), rng.uniform(0.05, 0.2), metal=True, bump=0.05)
-    grey = float(rng.uniform(0.55, 0.85))
-    return dict(kind="plain", colour=(grey, grey, grey * rng.uniform(0.98, 1.03)), metallic=1.0,
-                roughness=float(rng.uniform(0.2, 0.45)), aniso=float(rng.uniform(0.3, 0.8)))
+        return _textured(rng, _pick(rng, metal_pool), rng.uniform(0.05, 0.2), metal=True, bump=0.05,
+                         base_colour=colour, roughness_range=[0.3, 0.6])
+    return dict(kind="plain", colour=colour, metallic=1.0, roughness=float(rng.uniform(0.3, 0.6)),
+                aniso=float(rng.uniform(0.0, 0.4)))
 
 
 def object_material(rng, mesh, rgba):
@@ -120,7 +123,7 @@ def camera_pipeline(rng, camera):
     p = dict(
         ev=float(rng.normal(0.0, 0.35)),  # auto-exposure's error, stops
         wb=[float(x) for x in np.exp(rng.normal(0, 0.06, 3))],  # auto-white-balance's error per channel
-        iso_gain=float(10 ** rng.uniform(0, 1.2)),  # how much the sensor's signal is amplified (noise)
+        iso_gain=float(10 ** rng.uniform(0, 0.9)),  # how much the sensor's signal is amplified (noise)
         read_noise=float(rng.uniform(0.001, 0.004)),
         vignette=float(rng.uniform(0.0, 0.35)),
         gamma=float(rng.uniform(2.0, 2.4)),

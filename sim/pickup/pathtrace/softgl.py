@@ -26,11 +26,27 @@ def use_software_gl():
     megl.create_initialized_egl_device_display = surfaceless
 
 
+def gpu_uuid(index):
+    """The UUID of the GPU nvidia-smi numbers `index` (CUDA's own numbering skips a GPU that has faulted, so an
+    index in CUDA_VISIBLE_DEVICES can name another GPU or none; a UUID cannot)."""
+    import subprocess
+
+    if str(index).startswith("GPU-"):
+        return str(index)
+    out = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"], capture_output=True,
+                         text=True, check=True).stdout
+    for line in out.splitlines():
+        i, uuid = (x.strip() for x in line.split(","))
+        if i == str(index):
+            return uuid
+    raise ValueError(f"no GPU {index}")
+
+
 def blender_env(device, gpu=None):
     """The environment for a Blender process: on the CPU no GPU visible (Cycles would otherwise probe every GPU of
-    the machine, 48 s and a context on each), on a GPU only that one."""
+    the machine, 48 s and a context on each), on a GPU only that one (by UUID)."""
     env = dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID")
     if device != "CPU" and gpu is None:
         raise ValueError("name the GPU to render on")
-    env["CUDA_VISIBLE_DEVICES"] = "" if device == "CPU" else str(gpu)
+    env["CUDA_VISIBLE_DEVICES"] = "" if device == "CPU" else gpu_uuid(gpu)
     return env

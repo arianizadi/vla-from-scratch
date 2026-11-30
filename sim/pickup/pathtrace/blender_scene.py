@@ -136,6 +136,7 @@ class Scene:
             cam.clip_start = NEAR_CLIP
             cam.clip_end = float(static["zfar"])
             ob = bpy.data.objects.new(str(name), cam)
+            ob["fovy"] = cam.angle_y
             ob.rotation_mode = "QUATERNION"
             self.scene.collection.objects.link(ob)
             self.cameras.append(ob)
@@ -239,8 +240,14 @@ def textured(name, spec, root, tile, tint=None, metal=False):
     nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
     coord = mp.outputs["Vector"]
     maps = spec["maps"]
-    col = _box_tex(nt, coord, os.path.join(root, maps["Color"]), True)
-    if tint is not None:
+    if spec.get("base_colour") is not None:  # the set's relief and roughness, a colour of our own
+        b.inputs["Base Color"].default_value = (*spec["base_colour"], 1)
+        col = None
+    else:
+        col = _box_tex(nt, coord, os.path.join(root, maps["Color"]), True)
+    if col is None:
+        pass
+    elif tint is not None:
         mix = nt.nodes.new("ShaderNodeMix")
         mix.data_type = "RGBA"
         mix.blend_type = "MULTIPLY"
@@ -252,10 +259,18 @@ def textured(name, spec, root, tile, tint=None, metal=False):
         nt.links.new(col.outputs["Color"], b.inputs["Base Color"])
     if "Roughness" in maps:
         r = _box_tex(nt, coord, os.path.join(root, maps["Roughness"]), False)
-        nt.links.new(r.outputs["Color"], b.inputs["Roughness"])
+        if spec.get("roughness_range"):  # the map's variation, remapped into a range
+            mr = nt.nodes.new("ShaderNodeMapRange")
+            mr.inputs["To Min"].default_value, mr.inputs["To Max"].default_value = spec["roughness_range"]
+            nt.links.new(r.outputs["Color"], mr.inputs["Value"])
+            nt.links.new(mr.outputs["Result"], b.inputs["Roughness"])
+        else:
+            nt.links.new(r.outputs["Color"], b.inputs["Roughness"])
     else:
         b.inputs["Roughness"].default_value = spec.get("roughness", 0.5)
-    if metal:
+    if metal and spec.get("base_colour") is not None:
+        b.inputs["Metallic"].default_value = 1.0
+    elif metal:
         if "Metalness" in maps:
             mm = _box_tex(nt, coord, os.path.join(root, maps["Metalness"]), False)
             nt.links.new(mm.outputs["Color"], b.inputs["Metallic"])
@@ -438,6 +453,7 @@ def set_camera_optics(cam_ob, optics, focus_ob):
     wrist camera's autofocus, the front camera set on the work area)."""
     cam = cam_ob.data
     cam.sensor_height = optics["sensor_mm"]
+    cam.angle_y = cam_ob["fovy"]  # Blender keeps the focal length when the sensor changes: the field of view again
     cam.dof.use_dof = optics["fstop"] > 0
     if cam.dof.use_dof:
         cam.dof.aperture_fstop = optics["fstop"]
@@ -578,11 +594,58 @@ def run(args):
     print(f"[blender] done in {time.time() - t_all:.0f}s", flush=True)
 
 
+def serve(args):
+    """Render on request, for closed-loop evaluation with path tracing in the loop (pt_eval.py): a client sends the
+    scene once, a look per episode, then each frame's poses (with the previous frame's, for motion blur) and gets the
+    linear images of every camera back."""
+    from multiprocessing.connection import Listener
+
+    tmp = os.path.join(args.tmp, f"pt_{os.getpid()}")
+    os.makedirs(tmp, exist_ok=True)
+    sc, root = None, None
+    with Listener(args.serve, family="AF_UNIX", authkey=b"pathtrace") as listener:
+        print(f"[blender] serving on {args.serve}", flush=True)
+        with listener.accept() as conn:
+            while True:
+                try:
+                    msg = conn.recv()
+                except EOFError:
+                    break
+                kind = msg[0]
+                if kind == "init":
+                    _, static, meshes_path, root, samples, size = msg
+                    sc = Scene(static, dict(np.load(meshes_path)))
+                    setup_cycles(sc.scene, args.device, samples, size)
+                    conn.send("ok")
+                elif kind == "look":
+                    look = msg[1]
+                    dress(sc, look, root)
+                    sc.scene.cycles.seed = int(look["seed"]) % (2**31)
+                    sc.look = look
+                    conn.send("ok")
+                elif kind == "frame":  # two frames of poses: the previous and the one to draw
+                    ep = msg[1]
+                    t0 = time.time()
+                    sc.animate(ep)
+                    images = {}
+                    for c, cam in enumerate(sc.cameras):
+                        sc.scene.camera = cam
+                        name = str(sc.static["cameras"][c])
+                        set_camera_optics(cam, sc.look["optics"][name], sc.focus)
+                        images[name] = render_frames(sc.scene, [ep["pos"].shape[0] - 1], tmp)[0].astype(np.float16)
+                    conn.send((images, time.time() - t0))
+                elif kind == "close":
+                    break
+    os.rmdir(tmp)
+
+
 if __name__ == "__main__":
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
-    ap.add_argument("--jobs", required=True)
+    ap.add_argument("--jobs", default=None)
+    ap.add_argument("--serve", default=None, help="a unix socket to serve renders on (pt_eval.py)")
     ap.add_argument("--device", default="OPTIX", choices=["OPTIX", "CUDA", "CPU"])
     ap.add_argument("--mode", default="beauty", choices=["beauty", "ids"])
     ap.add_argument("--tmp", default="/dev/shm")
-    run(ap.parse_args(argv))
+    a = ap.parse_args(argv)
+    serve(a) if a.serve else run(a)
