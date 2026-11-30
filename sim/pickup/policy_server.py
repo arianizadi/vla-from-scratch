@@ -87,6 +87,7 @@ class Policy:
         # a policy with 4D positions (model.geometry_path): its forward kinematics undo the data's normalisation, and
         # every request carries the depth-lifted patches of its images (data.point_fields)
         self.point_fields = list(getattr(data, "point_fields", []) or [])
+        self.spread = None  # the last request's disagreement between its samples (infer, samples > 1)
         if getattr(self.model, "fk", None) is not None:
             self.model.set_geometry_normalization(self.processor.normalizer, self.action_field, self.state_field)
 
@@ -138,6 +139,7 @@ class Policy:
         note_now=None,
         see=None,
         points=None,
+        samples=1,
     ):
         """images: {"<camera>_t<idx>": jpeg bytes}; state: [past+1, D]; prev_action: [D] last executed command;
         points: {"<camera>_t<idx>": the image's depth-lifted patches} for a policy with 4D positions.
@@ -184,7 +186,10 @@ class Policy:
             batch, action_fields=[self.action_field], proprioception_fields=[self.state_field]
         )
         inputs = {k: v.to(self.device) for k, v in batch.items() if isinstance(v, torch.Tensor) and k != "note_labels"}
-        past_mask = torch.zeros(1, self.total, dtype=torch.bool, device=self.device)
+        k = max(1, int(samples))
+        if k > 1:  # several chunks drawn from fresh noise for the same input (the first is the one executed)
+            inputs = {name: v.repeat(k, *([1] * (v.ndim - 1))) for name, v in inputs.items()}
+        past_mask = torch.zeros(k, self.total, dtype=torch.bool, device=self.device)
         past_mask[:, : self.past] = True
         with self.autocast():
             out = self.model.generate_actions(**inputs, past_mask=past_mask, num_inference_steps=num_flow_steps)
@@ -192,6 +197,8 @@ class Policy:
         if self.processor.normalizer is not None:
             out = self.processor.normalizer.denormalize_tensor(out, self.action_field, anchor_timestep=self.past)
         actions = out[0, self.past :].numpy()  # [1 + future, D]: actions for t, t+1, ...
+        # the samples' disagreement: per future step, the standard deviation across them, averaged over the joints
+        self.spread = out[:, self.past :, :-1].std(dim=0).mean(dim=-1).tolist() if k > 1 else None
         return (actions, note_now, note) if self.reasons else actions
 
 
@@ -261,6 +268,7 @@ def main():
                         msg.get("note_now"),
                         msg.get("see"),
                         msg.get("points"),
+                        msg.get("samples", 1),
                     )
                     if policy.device.type == "cuda":
                         torch.cuda.synchronize()
@@ -268,6 +276,8 @@ def main():
                     if policy.reasons:
                         out, reply["note_now"], reply["note"] = out
                     reply["actions"] = out.tolist()
+                    if policy.spread is not None:  # (a request with samples > 1)
+                        reply["spread"] = policy.spread
                     conn.send(reply)
 
 

@@ -116,6 +116,10 @@ class LeRobotPreprocessParams(PreprocessParams):
     # columns kept at the sample's image indices instead of its low-dimensional window (one row per image index,
     # no statistics): per-frame data that goes with the images, such as depth-lifted patches (sim/pickup/depth.py)
     image_aligned_keys: list[str] = field(default_factory=list)
+    # a boolean column: a frame where it is false is not a sample's anchor (its window still reads it); and columns
+    # left out of the samples' metadata (bookkeeping of a collection, such as a DAgger collection's disagreement)
+    anchor_mask_key: str | None = field(default=None)
+    metadata_discard_keys: list[str] = field(default_factory=list)
 
 
 TYPE_MAPPER = {

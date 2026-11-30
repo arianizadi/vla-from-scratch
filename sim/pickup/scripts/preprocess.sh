@@ -9,7 +9,8 @@
 # "['front', 'wrist']"; a twins dataset adds front_twin and wrist_twin); PICKUP_OBS_KEYS and PICKUP_ACTION_KEYS the
 # low-dimensional columns (default "['state']" and "['action']"; a counterfactual pairs dataset adds state_cf and
 # action_cf, and front_cf, wrist_cf to the cameras); PICKUP_ALIGNED_KEYS columns kept at the images' time steps (a
-# dataset with depth-lifted patches: "['points_front', 'points_wrist']", add_points.py). Environment: see _common.sh.
+# dataset with depth-lifted patches: "['points_front', 'points_wrist']", add_points.py); PICKUP_PREP_ARGS more arguments (a gated
+# DAgger set: "--anchor_mask_key anchor --metadata_discard_keys [spread]", words without spaces). Environment: see _common.sh.
 set -euo pipefail
 collection=${1:?collection}; name=${2:-$1}; config=${3:-preprocess}
 . "$(dirname "$0")/_common.sh"
@@ -23,7 +24,7 @@ rm -rf "data/preprocessed/$name"
   --camera_names "${PICKUP_CAMERAS:-['front', 'wrist']}" \
   --observation_keys "${PICKUP_OBS_KEYS:-['state']}" \
   --action_keys "${PICKUP_ACTION_KEYS:-['action']}" \
-  ${PICKUP_ALIGNED_KEYS:+--image_aligned_keys "$PICKUP_ALIGNED_KEYS"} \
+  ${PICKUP_ALIGNED_KEYS:+--image_aligned_keys "$PICKUP_ALIGNED_KEYS"} ${PICKUP_PREP_ARGS:-} \
   --samples_per_shard 256 \
   --ray_num_cpus "$workers" \
   --ray_address local \

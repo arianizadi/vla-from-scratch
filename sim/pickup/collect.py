@@ -347,18 +347,24 @@ def _dagger_episode(env, expert, conn, dagger, obs, start_yaw, seed, target_inde
     rng = np.random.default_rng([seed, 29])
     noise = ActionNoise(seed, dagger.get("noise", 0.0))
     frames = {c: [] for c in CAMERAS}
-    states, labels, executed, by_expert = [], [], [], []
-    expert_chunk, done, info = False, False, {}
+    states, labels, executed, by_expert, spreads = [], [], [], [], []
+    expert_chunk, done, info, spread = False, False, {}, 0.0
+    samples = int(dagger.get("samples", 1))
     while not done:
         label = expert.label()
         if not queue:
             expert_chunk = bool(rng.random() < dagger.get("beta", 0.0))
             if not expert_chunk:
-                conn.send(infer_request(history.at(-1), obs, env.last_action, env.instruction, dagger["flow_steps"],
-                                        history=history))
-                queue = [np.asarray(a, dtype=np.float32) for a in conn.recv()["actions"][: dagger["exec_horizon"]]]
+                request = infer_request(history.at(-1), obs, env.last_action, env.instruction, dagger["flow_steps"],
+                                        history=history)  # fmt: skip
+                conn.send(dict(request, samples=samples) if samples > 1 else request)
+                reply = conn.recv()
+                queue = [np.asarray(a, dtype=np.float32) for a in reply["actions"][: dagger["exec_horizon"]]]
+                # (--dagger_samples) how far the policy's samples disagree over the steps it executes, radians
+                spread = float(np.mean(reply["spread"][: dagger["exec_horizon"]])) if "spread" in reply else 0.0
             else:
-                queue = [None] * dagger["exec_horizon"]
+                queue, spread = [None] * dagger["exec_horizon"], 0.0
+        spreads.append(spread)
         command = queue.pop(0)
         command = label.copy() if command is None else command
         command = noise.apply(command, env)
@@ -378,6 +384,7 @@ def _dagger_episode(env, expert, conn, dagger, obs, start_yaw, seed, target_inde
                 "state": pa.array([s.tolist() for s in states], type=pa.list_(pa.float32())),
                 "action": pa.array([a.tolist() for a in labels], type=pa.list_(pa.float32())),
                 "executed": pa.array([a.tolist() for a in executed], type=pa.list_(pa.float32())),
+                **({"spread": pa.array(spreads, type=pa.float32())} if samples > 1 else {}),
             }
         ),
         tmp,
@@ -646,6 +653,14 @@ def main():
         "chunk (DAgger's beta). 0: the policy alone",
     )
     ap.add_argument(
+        "--dagger_samples",
+        type=int,
+        default=1,
+        help="with --dagger: draw this many chunks per query (the first is executed) and record per frame how far "
+        "they disagree (column `spread`, the joints' standard deviation across samples, radians), for a gate that "
+        "keeps only the frames where the policy is unsure (dagger_gate.py; after WISER-RL, arXiv 2611.34043)",
+    )
+    ap.add_argument(
         "--dagger_noise",
         type=float,
         nargs="+",
@@ -775,6 +790,8 @@ def main():
         names = pq.read_schema(r["path"]).names
         if "executed" in names:  # --dagger: the commands executed (the policy's), which replay the episode
             columns.append("executed")
+        if "spread" in names:  # --dagger_samples: how far the policy's samples disagreed on each frame's chunk
+            columns.append("spread")
         if "note" in names:
             columns += NOTE_COLUMNS
         elif "instruction_subgoal" in names:  # a situation's sub-goals (notes.SubgoalWriter)
@@ -917,6 +934,7 @@ def _takeover(args, worker):
         overturn=args.takeover_overturn,
         dagger=args.dagger,
         beta=args.dagger_beta,
+        samples=args.dagger_samples,
         noise=args.dagger_noise[0] if len(args.dagger_noise) == 1 else list(args.dagger_noise),
         offsets=getattr(args, "offsets", (-1, 0)),
     )

@@ -304,6 +304,8 @@ class LeRobotConverter(BaseRoboticsConverter):
         Return a dictionary with lowdim keys as keys and lowdim data as values.
         """
         lowdim_cols = self.cfg.observation_keys + self.cfg.action_keys + list(self.cfg.image_aligned_keys or [])
+        if self.cfg.anchor_mask_key:
+            lowdim_cols = lowdim_cols + [self.cfg.anchor_mask_key]
         lowdim_data = {}
         for col in lowdim_cols:
             lowdim_data[col] = np.stack(episode_data[col].to_numpy())
@@ -318,6 +320,8 @@ class LeRobotConverter(BaseRoboticsConverter):
             + self.cfg.action_keys
             + list(self.cfg.camera_names)
             + list(self.cfg.image_aligned_keys or [])
+            + list(self.cfg.metadata_discard_keys or [])
+            + ([self.cfg.anchor_mask_key] if self.cfg.anchor_mask_key else [])
         )
         metadata_data = {}
         for key, value in episode_data.items():
@@ -339,6 +343,12 @@ class LeRobotConverter(BaseRoboticsConverter):
         logger_actor,
     ):
         logger_actor.increment_total_potential_samples.remote()
+
+        mask_key = self.cfg.anchor_mask_key
+        if mask_key and not bool(lowdim_data[mask_key][anchor_timestep]):  # not an anchor (anchor_mask_key)
+            return None, None, None, None, None
+        if mask_key:
+            lowdim_data = {k: v for k, v in lowdim_data.items() if k != mask_key}
 
         # Calculate windows
         lowdim_start = anchor_timestep - self.cfg.past_lowdim_steps
