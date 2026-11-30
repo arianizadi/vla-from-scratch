@@ -3402,7 +3402,7 @@ pick-camera runs' cards are running (validation-picked and final checkpoints of 
 **Pending confirmation, from the sota work:** depth-lifted image tokens with 4D positions reach about 90/100 on held-out
 cameras against 44/100 for this recipe (sota tests, not yet in this notebook's tables).
 
-Film: `vla-ar4-09-pick-close-camera-vs-far.mp4` (the pick-camera DINOv2 DART seed 42 run above the far-camera one,
+Film: `vla-ar4-10-pick-close-camera-vs-far.mp4` (the pick-camera DINOv2 DART seed 42 run above the far-camera one,
 final weights, the first five test layouts in order, failures included).
 
 ## Throughput
