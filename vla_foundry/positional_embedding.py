@@ -127,5 +127,14 @@ def get_pos_embed(model_params):
         return Float32Module(RotaryWithCast(head_dim, model_params.max_seq_len), cast_outputs_back=True)
     elif model_params.positional_embedding_type == "none":
         return identity_with_cast
+    elif model_params.positional_embedding_type == "rope4d":
+        from vla_foundry.models.rope4d import Rope4D
+
+        return Rope4D(
+            head_dim,
+            spatial_scale=model_params.rope4d_spatial_scale,
+            time_scale=model_params.rope4d_time_scale,
+            base=model_params.rope4d_base,
+        )
     else:
         raise RuntimeError(f"Unknown positional embedding type {model_params.positional_embedding_type}")

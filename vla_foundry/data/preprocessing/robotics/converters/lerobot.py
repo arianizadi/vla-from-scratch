@@ -303,7 +303,7 @@ class LeRobotConverter(BaseRoboticsConverter):
         """
         Return a dictionary with lowdim keys as keys and lowdim data as values.
         """
-        lowdim_cols = self.cfg.observation_keys + self.cfg.action_keys
+        lowdim_cols = self.cfg.observation_keys + self.cfg.action_keys + list(self.cfg.image_aligned_keys or [])
         lowdim_data = {}
         for col in lowdim_cols:
             lowdim_data[col] = np.stack(episode_data[col].to_numpy())
@@ -313,7 +313,12 @@ class LeRobotConverter(BaseRoboticsConverter):
         return None, None
 
     def extract_metadata_data(self, episode_data: Any):
-        exclude_keys = self.cfg.observation_keys + self.cfg.action_keys + list(self.cfg.camera_names)
+        exclude_keys = (
+            self.cfg.observation_keys
+            + self.cfg.action_keys
+            + list(self.cfg.camera_names)
+            + list(self.cfg.image_aligned_keys or [])
+        )
         metadata_data = {}
         for key, value in episode_data.items():
             if key not in exclude_keys:
@@ -369,9 +374,13 @@ class LeRobotConverter(BaseRoboticsConverter):
                 key = f"{camera_name}_t{img_offset}"
                 sample_images[key] = camera_images[img_timestep]
 
-        # Process lowdim data (which includes actions)
-        sample_lowdim = {}
+        # Process lowdim data (which includes actions); image-aligned columns at the images' time steps, apart
+        aligned = set(self.cfg.image_aligned_keys or [])
+        sample_lowdim, sample_aligned = {}, {}
         for key, data in lowdim_data.items():
+            if key in aligned:
+                sample_aligned[key] = data[actual_image_timesteps]
+                continue
             valid_data = data[valid_start : valid_end + 1]
             if past_padding > 0 or future_padding > 0:
                 valid_data = self.pad_fn(valid_data, past_padding, future_padding)
@@ -394,9 +403,10 @@ class LeRobotConverter(BaseRoboticsConverter):
             }
         )
 
-        # Add masks to sample_lowdim (after building stats_sample)
+        # Add masks to sample_lowdim (after building stats_sample), and the image-aligned columns (no statistics)
         sample_lowdim["past_mask"] = past_mask
         sample_lowdim["future_mask"] = future_mask
+        sample_lowdim.update(sample_aligned)
 
         sample_metadata = {
             "camera_names": list(camera_data.keys()),

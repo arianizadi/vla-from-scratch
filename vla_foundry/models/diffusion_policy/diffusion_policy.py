@@ -61,7 +61,101 @@ class DiffusionPolicy(BaseModel):
         # also project every token onto its vocabulary, logits that are thrown away (for a 256-wide, 6-layer head
         # with the default 50k vocabulary that projection is more arithmetic than the layers), so it is told not to.
         self._head_kwargs = {"compute_logits": False} if isinstance(transformer, Transformer) else {}
+        # Depth-lifted image tokens with 4D rotary positions (models/rope4d.py): the arm's forward kinematics, the
+        # normalisation of the actions and the joint state (set_geometry_normalization), the embedding of a patch
+        # without a place, and the holes drawn in training (and, for a robustness test, when served)
+        self.fk = None
+        self.depth_hole_fraction = model_params.depth_hole_fraction
+        self.eval_hole_fraction = 0.0
+        if model_params.geometry_path:
+            from vla_foundry.models.rope4d import SerialChainFK
+
+            if getattr(transformer.model_params, "positional_embedding_type", None) != "rope4d":
+                raise ValueError("model.geometry_path is for transformer.positional_embedding_type rope4d")
+            self.fk = SerialChainFK.from_file(model_params.geometry_path)
+            self.geometry_joints = model_params.geometry_joints
+            # float32 and off the buffers (as the kinematics' constants); set at the start of training and by the
+            # policy server, from the normaliser of the data (set_geometry_normalization)
+            self._norm = None
+            self.no_place = torch.nn.Parameter(torch.randn(transformer.hidden_dim) * 0.02)
         self.initialize_weights()
+
+    def set_geometry_normalization(self, normalizer, action_field="action", state_field="state"):
+        """Keep the normalisation of the actions and of the joint state (global scope), which the forward kinematics
+        of the action and proprioception tokens' places undoes (rope4d)."""
+        if self.fk is None or normalizer is None:
+            return
+        norm = {}
+        for name, field in (("action", action_field), ("state", state_field)):
+            center, scale = normalizer._get_normalization_params(field)
+            if center.ndim != 1:
+                raise ValueError(f"rope4d: the {field} normalisation must have global scope, not per time step")
+            norm[name] = (center.float().clone(), scale.float().clone())
+        self._norm = norm
+
+    def _gripper_places(self, normalized, kind):
+        """Normalised actions or states [B, T, D] -> the tool's place [B, T, 3] by forward kinematics."""
+        if self._norm is None:
+            raise RuntimeError("rope4d: set_geometry_normalization was not called (the data's normalisation)")
+        nj = self.geometry_joints
+        center, scale = (x[:nj].to(normalized.device) for x in self._norm[kind])
+        return self.fk(normalized[..., :nj].float() * scale + center)
+
+    def _token_places(self, patch_points, n_prefix, proprioception, actions, past_mask, length):
+        """Places and times [B, length, 4] of every token of the transformer's input (rope4d): the instruction and the
+        flow time none, image tokens their patch points (with holes in training), the proprioception token the
+        gripper's place now, action tokens the gripper's place under each (noised) action at its step's time. Also
+        returns where the image tokens are and which have no place."""
+        B = actions.shape[0]
+        positions = actions.new_zeros(B, length, 4, dtype=torch.float32)
+        points = patch_points.float()  # [B, N, P, 5]: x, y, z, valid, t
+        N, P = points.shape[1], points.shape[2]
+        valid = points[..., 3]
+        image = slice(n_prefix, n_prefix + N * P)
+        place = torch.cat([points[..., :3] * valid[..., None], points[..., 4:5]], dim=-1)
+        positions[:, image] = place.flatten(1, 2)
+        T = actions.shape[1]
+        if proprioception is not None:
+            n = proprioception.shape[1]
+            start = length - T - n
+            positions[:, start : start + n, :3] = self._gripper_places(proprioception, "state")
+        positions[:, length - T :, :3] = self._gripper_places(actions, "action")
+        past = past_mask.sum(dim=1, keepdim=True) if past_mask is not None else torch.zeros(B, 1, device=actions.device)
+        positions[:, length - T :, 3] = torch.arange(T, device=actions.device)[None].float() - past.float()
+        return positions, image, valid.flatten(1, 2)
+
+    @staticmethod
+    def _holes(patch_points, fraction):
+        """patch_points with holes drawn into their valid flags (rope4d.depth_holes), once per batch."""
+        if patch_points is None or fraction <= 0:
+            return patch_points
+        from vla_foundry.models.rope4d import depth_holes
+
+        P = patch_points.shape[2]
+        valid = depth_holes(patch_points[..., 3].float(), int(round(P**0.5)), fraction)
+        return torch.cat([patch_points[..., :3], valid[..., None].to(patch_points.dtype), patch_points[..., 4:]], -1)
+
+    def _with_places(self, transformer_input, patch_points, n_prefix, proprioception, actions, past_mask):
+        """rope4d: the token places for the transformer and the no-place embedding added to image tokens without a
+        valid depth. Without geometry: (input, {})."""
+        if self.fk is None:
+            return transformer_input, {}
+        if patch_points is None:
+            raise ValueError("rope4d: the batch has no patch_points (data.point_fields)")
+        positions, image, valid = self._token_places(
+            patch_points, n_prefix, proprioception, actions, past_mask, transformer_input.shape[1]
+        )
+        missing = (1 - valid)[..., None].to(transformer_input.dtype) * self.no_place.to(transformer_input.dtype)
+        transformer_input = torch.cat(
+            [transformer_input[:, : image.start], transformer_input[:, image] + missing, transformer_input[:, image.stop :]],
+            dim=1,
+        )
+        return transformer_input, {"positions": positions}
+
+    def _prefix_tokens(self):
+        """Tokens before the image tokens: the flow time (when concatenated) and the instruction's."""
+        time = 1 if self.diffusion_step_conditioning == "concat" else 0
+        return time + int(getattr(self.vision_language_backbone, "text_tokens", 0) or 0)
 
     def initialize_weights(self):
         # Initialize time encoding weights with sinusoidal position embeddings
@@ -139,6 +233,8 @@ class DiffusionPolicy(BaseModel):
         noisy_action = torch.where(future_mask.unsqueeze(-1), noisy_action, actions)
         if self.input_noise_std > 0:
             noisy_action = noisy_action + torch.randn_like(noisy_action) * self.input_noise_std
+        noisy_raw = noisy_action  # (rope4d: the action tokens' places come from the noised actions)
+        patch_points = self._holes(kwargs.pop("patch_points", None), self.depth_hole_fraction if self.training else 0)
         noisy_action = self.action_encode(noisy_action)
 
         # Get backbone embeddings (handles text+image concatenation)
@@ -189,6 +285,9 @@ class DiffusionPolicy(BaseModel):
             noisy_action=noisy_action,
             proprio_embeddings=proprio_embeddings,
         )
+        transformer_input, places = self._with_places(
+            transformer_input, patch_points, self._prefix_tokens(), proprioception, noisy_raw, past_mask
+        )
 
         # Pass through transformer
         transformer_output = self.transformer(
@@ -196,6 +295,7 @@ class DiffusionPolicy(BaseModel):
             output_hidden_states=True,
             use_cache=False,
             **self._head_kwargs,
+            **places,
         )
 
         # Extract predicted direction to denoise the action (B, 1+N+P+T, D) -> (B, T, D)
@@ -242,6 +342,7 @@ class DiffusionPolicy(BaseModel):
 
         batch_size = actions.shape[0]
         device = actions.device
+        patch_points = self._holes(kwargs.pop("patch_points", None), self.eval_hole_fraction)  # (a robustness test)
 
         # Precompute backbone embeddings (reused across all denoising steps)
         backbone_output = self.vision_language_backbone.get_action_conditioning(
@@ -285,6 +386,9 @@ class DiffusionPolicy(BaseModel):
                 noisy_action=action_encoding,
                 proprio_embeddings=proprio_embeddings,
             )
+            transformer_input, places = self._with_places(
+                transformer_input, patch_points, self._prefix_tokens(), proprioception, actions, past_mask
+            )
 
             # Pass through transformer
             transformer_output = self.transformer(
@@ -292,6 +396,7 @@ class DiffusionPolicy(BaseModel):
                 output_hidden_states=True,
                 use_cache=False,
                 **self._head_kwargs,
+                **places,
             )
 
             # Extract predicted direction to denoise the action

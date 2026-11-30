@@ -57,7 +57,9 @@ class CustomAttn(nn.Module):
         std = std / math.sqrt(2 * (self.layer_id + 1))
         torch.nn.init.trunc_normal_(self.out_proj.weight, std=std, a=-3 * std, b=3 * std)
 
-    def forward(self, x: torch.Tensor, is_causal=None, past_key_value=None, use_cache=False, attention_mask=None):
+    def forward(
+        self, x: torch.Tensor, is_causal=None, past_key_value=None, use_cache=False, attention_mask=None, positions=None
+    ):
         batchsize, seq_len, hidden_dim = x.shape
         queries, keys, vals = self.in_proj(x).chunk(3, dim=-1)
 
@@ -69,7 +71,10 @@ class CustomAttn(nn.Module):
         vals = vals.view(batchsize, seq_len, self.n_heads, self.head_dim)
 
         past_length = 0 if past_key_value is None else past_key_value[0].shape[1]
-        queries, keys, vals = self.pos_embed(queries, keys, vals, offset=past_length)
+        if positions is not None:  # per-token places and times (positional_embedding_type rope4d)
+            queries, keys, vals = self.pos_embed(queries, keys, vals, positions=positions)
+        else:
+            queries, keys, vals = self.pos_embed(queries, keys, vals, offset=past_length)
 
         if past_key_value is not None and use_cache:
             keys = torch.cat([past_key_value[0], keys], dim=1)
@@ -130,13 +135,14 @@ class TransformerBlock(FSDPBlock):
             std = std / math.sqrt(2 * (self.layer_id + 1))
             torch.nn.init.trunc_normal_(self.feed_forward[2].weight, std=std, a=-3 * std, b=3 * std)
 
-    def forward(self, x, past_key_value=None, use_cache=False, attention_mask=None, is_causal=None):
+    def forward(self, x, past_key_value=None, use_cache=False, attention_mask=None, is_causal=None, positions=None):
         h, past_key_value = self.attention(
             self.attention_norm(x),
             is_causal=is_causal or self.is_causal,
             past_key_value=past_key_value,
             use_cache=use_cache,
             attention_mask=attention_mask,
+            positions=positions,
         )
         h = x + h
         ffn_out = self.feed_forward(self.ffn_norm(h))
@@ -241,6 +247,7 @@ class Transformer(TransformerBase):
         output_hidden_states=False,
         is_causal=None,
         compute_logits=True,
+        positions=None,
         **kwargs,
     ):
         """
@@ -281,7 +288,7 @@ class Transformer(TransformerBase):
         for i, layer in enumerate(self.layers):
             if self.grad_checkpointing:
                 x, past_key_values[i] = torch.utils.checkpoint.checkpoint(
-                    layer, x, past_key_values[i], use_cache, attention_mask, is_causal or self.is_causal
+                    layer, x, past_key_values[i], use_cache, attention_mask, is_causal or self.is_causal, positions
                 )
             else:
                 x, past_key_values[i] = layer(
@@ -290,6 +297,7 @@ class Transformer(TransformerBase):
                     use_cache=use_cache,
                     attention_mask=attention_mask,
                     is_causal=is_causal or self.is_causal,
+                    positions=positions,
                 )
             if output_hidden_states:
                 hidden_states.append(x)

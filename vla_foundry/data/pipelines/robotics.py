@@ -70,6 +70,7 @@ def extract_robotics_fields(
     lowdim_past_timesteps=None,
     lowdim_future_timesteps=None,
     pair_suffix="",
+    point_fields=(),
 ):
     """Extract robotics fields from sample. With `pair_suffix` (data.pair_suffix) a counterpart's action and
     proprioception fields are cropped with the sample's own where the sample has them."""
@@ -142,6 +143,8 @@ def extract_robotics_fields(
             )
         else:
             extracted_lowdim[key] = field_data
+    for key in point_fields:  # depth-lifted patches, one row per image index (data.point_fields): never cropped
+        extracted_lowdim[key] = lowdim_data[key]
 
     # Also crop masks if cropping is enabled
     past_mask = lowdim_data.get("past_mask")
@@ -221,6 +224,7 @@ class RoboticsPipeline(BaseWebDatasetPipeline):
                     lowdim_past_timesteps=self.data_params.lowdim_past_timesteps,
                     lowdim_future_timesteps=self.data_params.lowdim_future_timesteps,
                     pair_suffix=getattr(self.data_params, "pair_suffix", ""),
+                    point_fields=list(getattr(self.data_params, "point_fields", []) or []),
                 ),
                 handler=log_and_continue,
             ),

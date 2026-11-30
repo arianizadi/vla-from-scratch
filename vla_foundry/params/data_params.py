@@ -147,6 +147,11 @@ class RoboticsDataParams(DataParams):
     # datasets have no counterpart and are unchanged; the diffusion policy's batch handler puts a pair's halves into one
     # batch (models/batch_handlers.py, pair_batch). A served policy is given its own images only.
     pair_suffix: str = field(default="")
+    # Depth-lifted patches (model.geometry_path, models/rope4d.py): per camera a field points_<camera> holding, at each
+    # of the sample's image indices, every patch's (x, y, z, valid) in the robot's base frame (sim/pickup/depth.py;
+    # preprocessed with image_aligned_keys). The batch then carries patch_points [B, images, patches, 5] in the images'
+    # order, the fifth number the image's time offset.
+    point_fields: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         try:

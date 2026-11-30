@@ -141,6 +141,15 @@ def main():
 
     # Model construction
     model = create_model(cfg.model)
+    if getattr(model, "fk", None) is not None:  # rope4d: the normalisation its forward kinematics undoes
+        from vla_foundry.data.robotics.normalization import RoboticsNormalizer
+        from vla_foundry.file_utils import json_load
+
+        normalizer = RoboticsNormalizer(
+            normalization_params=cfg.data.normalization,
+            statistics_data=[json_load(p) for p in cfg.data.dataset_statistics],
+        )
+        model.set_geometry_normalization(normalizer, cfg.data.action_fields[0], cfg.data.proprioception_fields[0])
     # Re-seed with rank to randomize across workers.
     set_random_seed(cfg.hparams.seed, cfg.distributed.rank)
     if cfg.hparams.grad_checkpointing:

@@ -57,6 +57,11 @@ class TransformerParams(ModelParams):
     cast_output_to_float32: bool = field(default=False)
     max_seq_len: int = field(default=2048)
     is_causal: bool = field(default=True)
+    # positional_embedding_type "rope4d" (models/rope4d.py): units per metre of the places, per control step of the
+    # times, and the lowest frequency's divisor
+    rope4d_spatial_scale: float = field(default=400.0)
+    rope4d_time_scale: float = field(default=1.0)
+    rope4d_base: float = field(default=200.0)
 
 
 @register_model_params("transformer_hf")
@@ -328,6 +333,13 @@ class DiffusionPolicyParams(ModelParams):
     # another look; both are denoised from the same noise at the same flow time, each with the flow-matching loss
     # (averaged), plus this weight times the mean squared difference of their predicted velocities. 0: off.
     twin_consistency_weight: float = field(default=0.0)
+    # Depth-lifted image tokens with 4D rotary positions (models/rope4d.py; transformer.positional_embedding_type
+    # rope4d, data.point_fields): the arm's kinematic chain (a JSON file of sim/pickup/kinematics.py) for the places of
+    # the proprioception and action tokens, the number of arm joints at the front of the action and state, and the
+    # share of each image's patches made holes in training (rope4d.depth_holes).
+    geometry_path: str | None = field(default=None)
+    geometry_joints: int = field(default=6)
+    depth_hole_fraction: float = field(default=0.0)
 
     # Shared attributes. Overwritten in init_shared_attributes.
     action_dim: int = field(default=None)

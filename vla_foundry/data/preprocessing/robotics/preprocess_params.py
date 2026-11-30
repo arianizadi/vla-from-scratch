@@ -113,6 +113,9 @@ class SpartanPreprocessParams(PreprocessParams):
 class LeRobotPreprocessParams(PreprocessParams):
     observation_keys: list[str] = field(default=None)
     action_keys: list[str] = field(default=None)
+    # columns kept at the sample's image indices instead of its low-dimensional window (one row per image index,
+    # no statistics): per-frame data that goes with the images, such as depth-lifted patches (sim/pickup/depth.py)
+    image_aligned_keys: list[str] = field(default_factory=list)
 
 
 TYPE_MAPPER = {
