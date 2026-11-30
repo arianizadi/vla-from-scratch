@@ -38,6 +38,11 @@ def main():
     ap.add_argument("--src", required=True)
     ap.add_argument("--sets", nargs="+", required=True, help="name=repaint dir, or name=- for the simulator's frames")
     ap.add_argument("--flow_steps", type=int, default=10)
+    ap.add_argument(
+        "--accepted_only",
+        action="store_true",
+        help="only the pairs whose four images (two frames, two cameras) every repaint set's check.json accepted",
+    )
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     import torch
@@ -47,6 +52,11 @@ def main():
     policy = Policy(args.checkpoint_dir, args.checkpoint, "cuda", weights=args.weights)
     pairs = sorted(p for p in Path(args.inputs).glob("pairs/*") if (p / "now" / "meta.json").exists())
     sets = dict(s.split("=", 1) for s in args.sets)
+    if args.accepted_only:  # the same pairs for every set: those whose repaints all kept the geometry
+        for rep in (r for r in sets.values() if r != "-" and (Path(r) / "check.json").exists()):
+            rows = json.loads((Path(rep) / "check.json").read_text())["rows"]
+            bad = {str(Path(r["frame"]).parent) for r in rows if not r["accepted"]}
+            pairs = [p for p in pairs if str(p.relative_to(args.inputs)) not in bad]
     out = dict(checkpoint=str(policy.checkpoint_path), pairs=len(pairs), sets={})
     for name, rep in sets.items():
         chunk, first, used = [], [], 0
