@@ -75,6 +75,10 @@ PRUNE_OPEN = 0.6 if OBJECT_SCALE == 1.0 else 1.0  # gripper command on the way t
 # not at all at 8 cm/s)
 LIFT_SPEED_AR4 = 0.06
 STUCK_STEPS = 150  # the AR4: control steps a waypoint may take to reach before the expert plans again
+# DAgger labels (ScriptedExpert.label): how far the set-point may lead the hand along a waypoint's line (metres), and
+# the joint difference (radians) past which the inverse kinematics restarts from the joints as they are
+LEAD_MAX = 0.03
+REJOIN_RAD = 0.15
 TURN_TRIES = np.radians([30.0, -30.0, 60.0, -60.0])  # the AR4: plate turns tried for a way in to a shoot
 PRESS_TILT_AR4 = np.radians(10)  # the AR4's lean when it presses (see ScriptedExpert.__init__)
 PRESS_TILT = np.radians(15)  # the gripper leans this far from vertical, fingertips away from the robot, to press
@@ -284,6 +288,36 @@ class ScriptedExpert:
         read = self.label_read
         self.take_over()
         self.label_read = read
+
+    def label(self, lead_max=None, rejoin=REJOIN_RAD):
+        """DAgger (collect.py --dagger): the expert's command for the state another controller (a learned policy) has
+        put the arm in, then the expert's own bookkeeping moved on as act() moves it. The expert keeps its plan; on a
+        straight waypoint its set-point is brought level with the gripper along the waypoint's line before it steps
+        on: at most `lead_max` ahead of the gripper's projection on the line (default LEAD_MAX: what the expert's own
+        set-point leads its hand by while it drives) and never behind it. A policy that lags therefore gets the next
+        step from where it is, not a set-point that ran on without it, and one that is off the line gets joint
+        targets on it (the command is absolute). When the joints differ from the expert's last command by more than
+        `rejoin` radians on any joint (another wrist configuration, a large detour), the inverse kinematics starts
+        from the joints as they are. The gripper command is the waypoint's."""
+        env = self.env
+        lead_max = LEAD_MAX if lead_max is None else lead_max
+        key = (id(self.waypoints), self.wp)
+        if getattr(self, "_label_key", None) != key:  # a new waypoint: its line starts where the set-point is
+            self._label_key, self._seg_start = key, self.des_pos.copy()
+        target, _grip, speed, *_ = self.waypoints[self.wp]
+        if speed != JOINT_MOVE and speed > 0:
+            line = np.asarray(target, dtype=float) - self._seg_start
+            length = float(np.linalg.norm(line))
+            if length > 1e-6:
+                u = line / length
+                at_hand = float(np.clip((env.tcp_pos() - self._seg_start) @ u, 0.0, length))
+                at_set = float((self.des_pos - self._seg_start) @ u)
+                if at_set > at_hand + lead_max or at_set < at_hand:
+                    self.des_pos = self._seg_start + u * min(at_hand + lead_max, max(at_set, at_hand))
+        q = env.data.qpos[: env.nj]
+        if np.max(np.abs(q - self.q_cmd)) > rejoin:
+            self.q_cmd = q.copy()
+        return self.act()
 
     def _among_shoots(self):
         """Is the gripper among the shoots: near the main stem's axis, below the top of the flower (plus a margin)?"""

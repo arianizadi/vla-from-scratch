@@ -49,7 +49,7 @@ from . import reasoning
 from .disturb import Disturbance
 from . import robot as ROBOT
 from .env import CONTROL_HZ, CUT_MID, NJ, REACH_AZIMUTH, SCALE, SHIFT, TASKS, PickupEnv
-from .eval import connect, infer_request
+from .eval import FrameHistory, connect, image_offsets, infer_request
 from .expert import ScriptedExpert, clear_start, random_start
 from .notes import NoteWriter, SubgoalWriter, note_columns
 
@@ -223,6 +223,9 @@ def _worker(args):
         elif anywhere:
             obs, start_yaw = random_start(env, expert, seed)
         handover = {}
+        if takeover is not None and takeover.get("dagger"):
+            results.append(_dagger_episode(env, expert, conn, takeover, obs, start_yaw, seed, target_index, out_dir))
+            continue
         if takeover is None:
             expert.reset(yaw=start_yaw)
         else:
@@ -320,18 +323,85 @@ def _worker(args):
     return results
 
 
+def _dagger_episode(env, expert, conn, dagger, obs, start_yaw, seed, target_index, out_dir):
+    """One DAgger episode (--dagger): the served policy drives the whole episode, as eval.py serves it (its frames
+    reaching back as far as its images do, fresh noise per chunk, `exec_horizon` actions of each chunk), and the
+    scripted expert labels every frame with its own command for the state the policy has put the arm in
+    (ScriptedExpert.label). With probability `beta` per chunk the expert's labels are executed instead, and with
+    `noise` (sigma per joint, collect.ActionNoise) the executed commands get the DART offsets: noise calibrated to the
+    policy when sigma comes from calibrate_noise.py. Every episode is kept, solved or not: the states a policy fails
+    from are the ones the data needs. Recorded per frame: the cameras, the state, the expert's label as `action`, and
+    the command executed (`executed`, which replays the episode bit for bit: rerender.py)."""
+    expert.reset(yaw=start_yaw)
+    history, queue = FrameHistory(obs, dagger["offsets"]), []
+    rng = np.random.default_rng([seed, 29])
+    noise = ActionNoise(seed, dagger.get("noise", 0.0))
+    frames = {c: [] for c in CAMERAS}
+    states, labels, executed, by_expert = [], [], [], []
+    expert_chunk, done, info = False, False, {}
+    while not done:
+        label = expert.label()
+        if not queue:
+            expert_chunk = bool(rng.random() < dagger.get("beta", 0.0))
+            if not expert_chunk:
+                conn.send(infer_request(history.at(-1), obs, env.last_action, env.instruction, dagger["flow_steps"],
+                                        history=history))
+                queue = [np.asarray(a, dtype=np.float32) for a in conn.recv()["actions"][: dagger["exec_horizon"]]]
+            else:
+                queue = [None] * dagger["exec_horizon"]
+        command = queue.pop(0)
+        command = label.copy() if command is None else command
+        command = noise.apply(command, env)
+        for c in CAMERAS:
+            frames[c].append(_jpeg(obs[c]))
+        states.append(obs["state"])
+        labels.append(label)
+        executed.append(np.asarray(command, dtype=np.float32))
+        by_expert.append(expert_chunk)
+        obs, done, info = env.step(command)
+        history.push(obs)
+    tmp = Path(out_dir) / "tmp" / f"seed_{seed:07d}_{target_index or 0}.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                **{c: pa.array([{"bytes": b, "path": None} for b in frames[c]]) for c in CAMERAS},
+                "state": pa.array([s.tolist() for s in states], type=pa.list_(pa.float32())),
+                "action": pa.array([a.tolist() for a in labels], type=pa.list_(pa.float32())),
+                "executed": pa.array([a.tolist() for a in executed], type=pa.list_(pa.float32())),
+            }
+        ),
+        tmp,
+    )
+    return dict(
+        seed=seed,
+        target_index=target_index or 0,
+        success=True,  # kept, whatever the policy did (policy_success says)
+        policy_success=bool(info.get("success")),
+        ending=_ending(info),
+        expert_steps=int(sum(by_expert)),
+        length=len(labels),
+        instruction=env.instruction,
+        path=str(tmp),
+        disturbed="none",
+        replans=expert.replans,
+        tracks=expert.tracks,
+    )
+
+
 class ActionNoise:
-    """DART-style noise on the commands the expert executes (--action_noise): the arm's seven joint targets get a
-    smooth random offset (an AR(1) process with correlation CORR from one control step to the next and a stationary
-    standard deviation of `sigma` radians); the gripper command is left alone. The arm is pushed off the expert's path
-    and the recorded label stays the expert's own command, so the demonstrations show the way back. Drawn from the
-    episode's seed, so a dataset can be rebuilt."""
+    """DART-style noise on the commands the expert executes (--action_noise): the arm's joint targets get a smooth
+    random offset (an AR(1) process with correlation CORR from one control step to the next and a stationary standard
+    deviation of `sigma` radians, one value for every joint or one per joint); the gripper command is left alone. The
+    arm is pushed off the expert's path and the recorded label stays the expert's own command, so the demonstrations
+    show the way back. Drawn from the episode's seed, so a dataset can be rebuilt."""
 
     CORR = 0.9
     ARM = NJ  # the arm's joints (not the gripper)
 
-    def __init__(self, seed: int, sigma: float, quiet: float = 0.0):
-        self.sigma, self.rng, self.offset = sigma, np.random.default_rng([seed, 13]), np.zeros(self.ARM)
+    def __init__(self, seed: int, sigma, quiet: float = 0.0):
+        sigma = np.asarray(sigma, dtype=np.float64)
+        self.sigma = float(sigma) if sigma.ndim == 0 else sigma  # a scalar stays a scalar: its draws are unchanged
+        self.rng, self.offset = np.random.default_rng([seed, 13]), np.zeros(self.ARM)
         self.quiet = quiet
 
     def calm(self, env, action) -> bool:
@@ -351,7 +421,7 @@ class ActionNoise:
         return False
 
     def apply(self, action: np.ndarray, env=None) -> np.ndarray:
-        if self.sigma <= 0:
+        if np.all(np.asarray(self.sigma) <= 0):
             return action
         fresh = self.rng.normal(0.0, self.sigma * np.sqrt(1 - self.CORR**2), self.ARM)
         if env is not None and self.calm(env, action):
@@ -538,6 +608,28 @@ def main():
         help="start every episode from random_start's pose kept clear of the plant (expert.clear_start), as "
         "architecture v3's evaluations do",
     )
+    ap.add_argument(
+        "--dagger",
+        action="store_true",
+        help="with --policy_ports: DAgger data. The policy drives every episode from start to end and the expert labels "
+        "each frame with its own command from the state the policy reached (ScriptedExpert.label); every episode is "
+        "kept, solved or not, with the commands executed (column `executed`)",
+    )
+    ap.add_argument(
+        "--dagger_beta",
+        type=float,
+        default=0.0,
+        help="with --dagger: the probability per chunk that the expert's labels are executed instead of the policy's "
+        "chunk (DAgger's beta). 0: the policy alone",
+    )
+    ap.add_argument(
+        "--dagger_noise",
+        type=float,
+        nargs="+",
+        default=[0.0],
+        help="with --dagger: DART offsets on the executed commands, one sigma (radians) or one per arm joint "
+        "(calibrate_noise.py writes the policy's own); 0: none",
+    )
     ap.add_argument("--exec_horizon", type=int, default=8, help="with --policy_ports: actions executed per chunk")
     ap.add_argument("--flow_steps", type=int, default=10, help="with --policy_ports: sampler steps per chunk")
     ap.add_argument(
@@ -610,7 +702,9 @@ def main():
         for port in args.policy_ports:
             conn = connect(port)
             conn.send({"cmd": "info"})
-            servers.add(conn.recv()["checkpoint"])
+            served = conn.recv()
+            servers.add(served["checkpoint"])
+            args.offsets = image_offsets(served["image_names"])
             conn.close()
         assert len(servers) == 1, f"the policy servers serve different checkpoints: {servers}"
     kept, attempted, successes, next_seed, endings = [], 0, 0, args.seed, []
@@ -655,6 +749,8 @@ def main():
         task_idx = tasks.setdefault(r["instruction"], len(tasks))
         columns = [*CAMERAS, "state", "action"]  # without an included one's bookkeeping
         names = pq.read_schema(r["path"]).names
+        if "executed" in names:  # --dagger: the commands executed (the policy's), which replay the episode
+            columns.append("executed")
         if "note" in names:
             columns += NOTE_COLUMNS
         elif "instruction_subgoal" in names:  # a situation's sub-goals (notes.SubgoalWriter)
@@ -679,6 +775,9 @@ def main():
                 **{
                     k: r[k]
                     for k in (
+                        "policy_success",
+                        "ending",
+                        "expert_steps",
                         "takeover_step",
                         "cut_at_handover",
                         "preamble_steps",
@@ -790,6 +889,10 @@ def _takeover(args, worker):
         subgoals=args.takeover_subgoals,
         cut=args.takeover_cut,
         overturn=args.takeover_overturn,
+        dagger=args.dagger,
+        beta=args.dagger_beta,
+        noise=args.dagger_noise[0] if len(args.dagger_noise) == 1 else list(args.dagger_noise),
+        offsets=getattr(args, "offsets", (-1, 0)),
     )
 
 
@@ -798,6 +901,19 @@ def _takeover_summary(args, servers, attempted, kept, failed):
     (counts per 100 steps) with how many shoots or objects were already cut, and how many began with a preamble."""
     if servers is None:
         return None
+    if args.dagger:
+        return dict(
+            policy=sorted(servers)[0],
+            dagger=True,
+            beta=args.dagger_beta,
+            noise=args.dagger_noise,
+            exec_horizon=args.exec_horizon,
+            flow_steps=args.flow_steps,
+            image_offsets=list(args.offsets),
+            episodes=len(kept),
+            policy_solved=sum(r["policy_success"] for r in kept),
+            endings=dict(sorted(Counter(r["ending"] for r in kept).items())),
+        )
     lo, hi = args.takeover_steps
     steps = np.array([r["takeover_step"] for r in kept])
     return dict(

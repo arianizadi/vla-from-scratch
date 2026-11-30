@@ -264,7 +264,8 @@ def recorded_columns(path):
     """An episode's recorded columns but the images and the indices: state, action, and the notes of a reasoning task
     or the sub-goals of a situation (collect.py), which every copy keeps unchanged."""
     names = pq.read_schema(path).names
-    return pq.read_table(path, columns=[n for n in names if n not in CAMERAS and n not in INDEX_COLUMNS])
+    skip = {*CAMERAS, *INDEX_COLUMNS, "executed"}  # (a DAgger collection's executed commands stay with the source)
+    return pq.read_table(path, columns=[n for n in names if n not in skip])
 
 
 def _render_copies(index, entry, seed, frames, table, out, copies, looks):
@@ -332,6 +333,25 @@ def _chunk_job(args):
     return results
 
 
+def _dagger_job(args):
+    """A DAgger collection (collect.py --dagger): no expert to run again, the policy drove. Each episode is replayed
+    from its layout and start with the commands it executed (column `executed`), its states checked at every frame
+    (Replayer.trajectory), and drawn in its looks."""
+    src, out, info, entries, copies, looks, image_size = args
+    global _REPLAYER
+    _REPLAYER = Replayer(info, image_size)
+    results = []
+    for entry in entries:
+        index = entry["episode_index"]
+        path = Path(src) / "data" / "chunk-000" / f"episode_{index:06d}.parquet"
+        table = recorded_columns(path)
+        states = np.array(table["state"].to_pylist(), dtype=np.float32)
+        executed = np.array(pq.read_table(path, columns=["executed"])["executed"].to_pylist(), dtype=np.float32)
+        frames = _REPLAYER.trajectory(entry["seed"], states, executed)
+        results += _render_copies(index, entry, entry["seed"], frames, table, out, copies, looks)
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True, help="a dataset written by collect.py")
@@ -344,8 +364,9 @@ def main():
     ap.add_argument(
         "--collect_workers",
         type=int,
-        required=True,
-        help="the --workers the source dataset was collected with (the episodes are re-run in the same chunks)",
+        default=None,
+        help="the --workers the source dataset was collected with (the episodes are re-run in the same chunks); "
+        "required but for a DAgger collection, which is replayed from its executed commands",
     )
     ap.add_argument(
         "--collect_seed",
@@ -374,15 +395,27 @@ def main():
     t0 = time.time()
     by_seed = {e["seed"]: e for e in entries}
     first = args.collect_seed if args.collect_seed is not None else int(info.get("seed") or 0)
-    chunks = collection_rounds(all_entries, info, args.collect_workers, first)
-    jobs = [
-        (str(src), str(out), info, w, seeds, by_seed, args.copies, args.looks, args.image_size) for w, seeds in chunks
-    ]
-    if args.episodes:  # a check on part of the dataset: only the chunks that hold the episodes asked for
-        jobs = [j for j in jobs if any(s in by_seed for s in j[4])]
+    dagger = bool((info.get("takeover") or {}).get("dagger"))
+    if dagger:  # replayed from the commands executed, in any order (_dagger_job)
+        job = _dagger_job
+        jobs = [
+            (str(src), str(out), info, entries[i :: args.workers * 4], args.copies, args.looks, args.image_size)
+            for i in range(min(len(entries), args.workers * 4))
+        ]
+    else:
+        job = _chunk_job
+        if args.collect_workers is None:
+            ap.error("--collect_workers is required (the collection is re-run in the chunks it ran in)")
+        chunks = collection_rounds(all_entries, info, args.collect_workers, first)
+        jobs = [
+            (str(src), str(out), info, w, seeds, by_seed, args.copies, args.looks, args.image_size)
+            for w, seeds in chunks
+        ]
+        if args.episodes:  # a check on part of the dataset: only the chunks that hold the episodes asked for
+            jobs = [j for j in jobs if any(s in by_seed for s in j[4])]
     new = []
     with mp.get_context("spawn").Pool(args.workers) as pool:
-        for i, res in enumerate(pool.imap_unordered(_chunk_job, jobs)):
+        for i, res in enumerate(pool.imap_unordered(job, jobs)):
             new.extend(res)
             print(f"[rerender] {i + 1}/{len(jobs)} chunks, {len(new)} copies, {time.time() - t0:.0f}s", flush=True)
     if len(new) != args.copies * len(entries):  # e.g. the rounds started from the wrong seed: nothing matched
