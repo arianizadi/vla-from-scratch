@@ -46,6 +46,7 @@ Reasoning situations (the task changes; the expert solves them):
 """
 
 import json
+import os
 import zlib
 from functools import cache
 
@@ -1505,6 +1506,11 @@ from . import scenarios_reach as _reach  # noqa: E402
 
 if hasattr(_reach, "register"):
     _reach.register()
+
+if os.environ.get("PICKUP_ROOMS"):  # generated rooms (scenarios_room.py: needs torch and gsplat)
+    from . import scenarios_room as _room  # noqa: E402
+
+    _room.register()
 
 
 def parse(spec) -> list[Scenario]:

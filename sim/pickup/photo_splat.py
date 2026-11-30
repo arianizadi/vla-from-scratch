@@ -214,18 +214,27 @@ def render(sim, T, fovy, size, dev="cuda"):
     return rgb, depth
 
 
-def composite_frame(sim, fd, cam, size=448):
-    meta = json.loads((fd / "meta.json").read_text())
-    bg, bg_depth = render(sim, meta["cam_T"][cam], meta["fovy"][cam], size)
-    rgb = np.asarray(Image.open(fd / f"rgb_{cam}_{size}.png").convert("RGB"), np.float32) / 255
-    bare = np.asarray(Image.open(fd / f"bare_{cam}_{size}.png").convert("RGB"), np.float32) / 255
-    seg = np.array(Image.open(fd / f"seg_{cam}_{size}.png"))
-    depth = np.load(fd / f"depth_{cam}_{size}.npy").astype(np.float32)
+def composite_arrays(rgb, bare, seg, depth, bg, bg_depth):
+    """The simulator's arm, gripper and objects (`seg` in FG) over the splat's image `bg` where they are nearer than
+    the splat; elsewhere the splat, darkened on the simulator's bench by the ratio of the simulator's bench with and
+    without them (their shadows). rgb, bare: uint8; bg: 0-1; depths in metres. Returns uint8."""
+    rgb = np.asarray(rgb, np.float32) / 255
+    bare = np.asarray(bare, np.float32) / 255
     fg = np.isin(seg, FG) & (depth < bg_depth + 0.01)
     lum = lambda x: x @ np.array([0.299, 0.587, 0.114], np.float32)  # noqa: E731
     shade = np.clip(lum(rgb) / np.maximum(lum(bare), 1e-3), 0.25, 1.0)[..., None]
     out = np.where(fg[..., None], rgb, bg * np.where((seg == 1)[..., None], shade, 1.0))
-    return (255 * out).astype(np.uint8), (255 * bg).astype(np.uint8)
+    return (255 * np.clip(out, 0, 1)).astype(np.uint8)
+
+
+def composite_frame(sim, fd, cam, size=448):
+    meta = json.loads((fd / "meta.json").read_text())
+    bg, bg_depth = render(sim, meta["cam_T"][cam], meta["fovy"][cam], size)
+    rgb = np.asarray(Image.open(fd / f"rgb_{cam}_{size}.png").convert("RGB"))
+    bare = np.asarray(Image.open(fd / f"bare_{cam}_{size}.png").convert("RGB"))
+    seg = np.array(Image.open(fd / f"seg_{cam}_{size}.png"))
+    depth = np.load(fd / f"depth_{cam}_{size}.npy").astype(np.float32)
+    return composite_arrays(rgb, bare, seg, depth, bg, bg_depth), (255 * bg).astype(np.uint8)
 
 
 def composite(room, inputs, out, sets=("frames",)):

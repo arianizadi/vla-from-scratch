@@ -43,6 +43,10 @@ for name in "${NAMES[@]}"; do
   echo "[sweep] $(date -u '+%F %T') $name: ${SETTINGS[$name]}"
   nice -n 10 $PY -m sim.pickup.photo_repaint --inputs "$PHOTO_INPUTS" --out "$out" ${SETTINGS[$name]} \
     --every "${PHOTO_EVERY:-${EVERY[$name]}}" ${PHOTO_REPAINT_ARGS:-} 2>&1 | grep -v "it/s\]" | tail -3
+  # checked already, and nothing repainted since: skip (a resumed sweep)
+  if [ -f "$out/check.json" ] && [ -z "$(find "$out/frames" -name '*_224.png' -newer "$out/check.json" | head -1)" ]; then
+    continue
+  fi
   nice -n 10 $PY -m sim.pickup.photo_check --inputs "$PHOTO_INPUTS" --repaints "$out" > "$out/check.log" 2>&1 || \
     echo "[sweep] check failed: $out/check.log"
 done
