@@ -3023,7 +3023,10 @@ segmentation controls carry no colour, and it repaints the objects in colours of
 white, the red cube cyan or green, in the gallery): a policy told "pick up the green can" would be trained on a black
 one. The blur control keeps the colours and keeps the simulator's look with them (CLIP photo probability 0.04). The
 check measured the target's place, not its colour; it now also measures the target's colour shift (CIELAB distance of
-its median colour, `target_colour_de`). Film: `vla-ar4-08-cosmos3-sim-transfer-controls.mp4`.
+its median colour, `target_colour_de`). Film: `vla-ar4-08-cosmos3-sim-transfer-controls.mp4`. Candidate fixes, not yet tried: recolouring
+the objects' pixels to the simulator's colours under the video's shading; feeding instance and canonical-coordinate maps
+so an object keeps its look (MemoRenderer, arXiv 2611.37359; "A Mesh to Remember", arXiv 2611.32445: neither has
+released code); SANA-Video 2.5's reference images bound to subjects (arXiv 2611.37711: weights not released).
 
 **Training sets in the rooms** (`photo_room_data.py`): the pick sets replayed from their recorded commands (states
 checked every frame) and every copy drawn in a room, rerender.py's layout. The replay must run with the numerical
