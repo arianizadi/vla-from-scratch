@@ -49,4 +49,9 @@ def blender_env(device, gpu=None):
     if device != "CPU" and gpu is None:
         raise ValueError("name the GPU to render on")
     env["CUDA_VISIBLE_DEVICES"] = "" if device == "CPU" else gpu_uuid(gpu)
+    # Cycles' OptiX kernels are compiled by the driver once and kept in its cache; the default cache (256 MB, shared
+    # with every CUDA program of the account) evicts them, and each Blender process then compiles for minutes
+    env.setdefault("CUDA_CACHE_MAXSIZE", str(4 << 30))
+    if os.environ.get("PATHTRACE_CUDA_CACHE"):
+        env["CUDA_CACHE_PATH"] = os.environ["PATHTRACE_CUDA_CACHE"]
     return env

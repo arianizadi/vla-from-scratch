@@ -40,7 +40,7 @@ class Renderer:
             [blender, "-b", "-t", str(threads), "--factory-startup", "--python",
              str(Path(__file__).with_name("blender_scene.py")), "--", "--serve", self.sock, "--device", device],
             env=blender_env(device, gpu), stdout=log, stderr=subprocess.STDOUT)
-        for _ in range(600):
+        for _ in range(7200):  # Blender's first start on a GPU compiles its kernels (minutes on a loaded machine)
             if os.path.exists(self.sock):
                 break
             if self.proc.poll() is not None:
