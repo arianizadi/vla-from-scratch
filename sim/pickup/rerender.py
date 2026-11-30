@@ -43,7 +43,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .collect import CAMERAS, ActionNoise, _included, _jpeg
+from .collect import CAMERAS, ActionNoise, _code_commit, _included, _jpeg
 from .env import CONTROL_HZ, PickupEnv
 from .expert import ScriptedExpert, random_start
 
@@ -564,6 +564,8 @@ def main():
         for k, v in info.get("features", {}).items()
     }
     info.pop("_look_order", None)
+    if (_code_commit() or "").endswith("+"):
+        print("[rerender] warning: drawn with uncommitted code; commit it so the set can be drawn again from git")
     meta = dict(
         info,
         **(dict(features=features) if features else {}),
@@ -579,6 +581,9 @@ def main():
             **({"look_order_from": Path(args.look_order_from).name} if args.look_order_from else {}),
             episodes_by_look=counts,
             redrawn=sum(r["attempts"] > 1 for r in new),
+            # the code that drew the copies ('+': with uncommitted changes, which then cannot be drawn again from git)
+            code_commit=_code_commit(),
+            skipped=len(skipped),
         ),
     )
     (out / "meta" / "info.json").write_text(json.dumps(meta, indent=2))

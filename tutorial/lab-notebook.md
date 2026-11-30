@@ -2885,6 +2885,14 @@ their configurations, logs and evaluation results are kept. Films for the user (
 model): `vla-ar4-02-pick-far-camera-diagnosis.mp4`, the first 8 episodes of the diagnostic re-run of the best
 far-camera checkpoint (DINOv3 seed 44, checkpoint 5: 12/50 in its evaluation, 1/8 here), unpicked.
 
+**The data's code, committed.** The pick-camera sets (`ar4_pick_target_2k_rs_tail10_pc`, `..._dart02_pc`) were drawn
+from `ec5b7fb` with uncommitted changes (the pick camera fixed in `env.py`, `rerender.py --from_actions`); main does
+not replay those collections (the expert and the arm changed after `ec5b7fb`; seed 129 leaves its recording). That
+code is now commit `f127cb9` on branch `data/ar4-pick-pc` (tag `data-ar4-pick-pc`), and the prune sets' (`087129c` with
+skip-and-count and `--resume`, neither of which changes a drawn copy) is `4eb73d3` (tag `data-ar4-prune`). The sets'
+`info.json` names the commit (`rerender.code_commit`); `rerender.py` records it from now on. The DART `prune` set left
+out 13 of 2000 episodes that did not replay (5974 episodes); the clean one none (6000).
+
 ## Three tests from the literature (AR4 `pick_target`, in progress)
 
 Three changes to the recipe of the AR4 pick runs (frozen DINOv2 at 224 px, 1 s memory, the pick camera, paired looks,
