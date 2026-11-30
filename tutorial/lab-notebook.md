@@ -2895,7 +2895,10 @@ research only, so it makes only the cross-generator evaluation set, never traini
 Cosmos3-Nano-Sim-Transfer (OpenMDW-1.1, commercial use allowed). Cosmos3-Nano-Sim-Transfer does not run in diffusers
 (its pipeline exists only in vLLM-Omni and SGLang servers, which need Docker here): it needs NVIDIA's cosmos-framework
 (installed in its own environment, not yet run). For the generated-room track: FlashWorld is CC BY-NC-SA, and every
-HunyuanWorld licence forbids using its outputs to improve another model, so their scenes cannot train a policy.
+HunyuanWorld licence forbids using its outputs to improve another model, so their scenes cannot train a policy. Rooms
+track, Apache-2.0: Wan2.2-Fun-5B-Control-Camera, MapAnything (its Apache variant), gsplat. On trial for faster rooms:
+SANA-Video 2.0 5B (Apache-2.0), whose VAE is LTX 2.3's (**LTX-2 community licence**, its own terms on commercial
+use: to be read before rooms made with it train anything shipped) and whose text encoder is Gemma 2 2B (Gemma terms).
 
 **The check, made to measure the geometry and not SAM** (the numbers above are its first version). Three changes,
 each from a failure seen on the first repaints: (1) of SAM's three proposals per prompt, the one nearest the

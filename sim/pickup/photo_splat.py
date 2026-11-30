@@ -31,10 +31,13 @@ from PIL import Image
 FG = (2, 3, 4, 5, 6)  # photo_inputs.CLASSES: arm, gripper, target, other objects, hand
 
 
-def video_frames(path, stride):
-    import imageio.v2 as imageio
+def video_frames(path, stride, offset=0):
+    """Every `stride`th frame of a video from `offset` (the first frame, the seed's view, left out when offset is 0)."""
+    import av
 
-    return [Image.fromarray(f) for i, f in enumerate(imageio.get_reader(path)) if i % stride == 0 and i > 0]
+    with av.open(str(path)) as c:
+        frames = [f.to_image() for f in c.decode(video=0)]
+    return [f for i, f in enumerate(frames) if i % stride == offset and i > 0]
 
 
 def quat_mul(a, b):
@@ -66,11 +69,18 @@ def recon(room, seed, stride=4, iters=3000, max_points=600_000, size=518):
     paths = [seed]
     tmp = room / "_views"
     tmp.mkdir(exist_ok=True)
-    k = 0
+    k, held = 0, []
     for vid in sorted(room.glob("video_*/*.mp4")):
         for im in video_frames(vid, stride):
             p = tmp / f"v{k:03d}.png"
             im.save(p)
+            paths.append(p)
+            k += 1
+    for vid in sorted(room.glob("video_*/*.mp4")):  # held out of the fit: the frames between the fitted ones
+        for im in video_frames(vid, stride, stride // 2):
+            p = tmp / f"h{k:03d}.png"
+            im.save(p)
+            held.append(len(paths))
             paths.append(p)
             k += 1
     t0 = time.time()
@@ -94,11 +104,16 @@ def recon(room, seed, stride=4, iters=3000, max_points=600_000, size=518):
         confs.append(p["conf"][0].float().to(dev)[m] if "conf" in p else torch.ones(int(m.sum()), device=dev))
     del model
     torch.cuda.empty_cache()
+    fitted = [i for i in range(len(paths)) if i not in held]
+    ev_imgs, ev_poses, ev_Ks = [imgs[i] for i in held], [poses[i] for i in held], [Ks[i] for i in held]
+    imgs, poses, Ks = [imgs[i] for i in fitted], [poses[i] for i in fitted], [Ks[i] for i in fitted]
+    pts, cols, confs = [pts[i] for i in fitted], [cols[i] for i in fitted], [confs[i] for i in fitted]
     P, C, W = torch.cat(pts), torch.cat(cols), torch.cat(confs)
     if len(P) > max_points:
         keep = torch.multinomial(W / W.sum(), max_points, replacement=False)
         P, C = P[keep], C[keep]
     splat = fit(P, C, imgs, poses, Ks, iters)
+    psnr = heldout_psnr(splat, ev_imgs, ev_poses, ev_Ks)
     H, Wd = imgs[0].shape[:2]
     torch.save(
         dict(
@@ -111,9 +126,39 @@ def recon(room, seed, stride=4, iters=3000, max_points=600_000, size=518):
         room / "splat.pt",
     )
     (room / "recon.json").write_text(
-        json.dumps(dict(views=len(paths), points=len(P), mapanything_s=round(t_ma, 1), total_s=round(time.time() - t0, 1)))
+        json.dumps(
+            dict(
+                views=len(fitted),
+                heldout_views=len(held),
+                heldout_psnr=psnr,
+                points=len(P),
+                mapanything_s=round(t_ma, 1),
+                total_s=round(time.time() - t0, 1),
+            )
+        )
     )
-    print(f"[splat] {room.name}: {len(paths)} views, {len(P)} points, {time.time() - t0:.0f} s")
+    print(f"[splat] {room.name}: {len(fitted)} views, held-out PSNR {psnr:.2f} dB on {len(held)}, {len(P)} points, "
+          f"{time.time() - t0:.0f} s")
+
+
+def heldout_psnr(params, imgs, poses, Ks):
+    """PSNR (dB) of the fitted splat on frames left out of the fit, at MapAnything's poses for them."""
+    from gsplat import rasterization
+
+    if not imgs:
+        return float("nan")
+    H, W = imgs[0].shape[:2]
+    out = []
+    with torch.no_grad():
+        for img, pose, K in zip(imgs, poses, Ks, strict=True):
+            r, _, _ = rasterization(
+                params["means"], F.normalize(params["quats"], dim=-1), torch.exp(params["scales"]),
+                torch.sigmoid(params["opacities"]), torch.sigmoid(params["colors"]),
+                torch.linalg.inv(pose)[None], K[None], W, H, packed=False,
+            )
+            mse = float(((r[0].clamp(0, 1) - img) ** 2).mean())
+            out.append(10 * np.log10(1 / max(mse, 1e-10)))
+    return float(np.mean(out))
 
 
 def fit(P, C, imgs, poses, Ks, iters):
@@ -310,19 +355,27 @@ def composite_frame(sim, fd, cam, size=448):
     seg = np.array(Image.open(fd / f"seg_{cam}_{size}.png"))
     depth = np.load(fd / f"depth_{cam}_{size}.npy").astype(np.float32)
     bench = bench_pixels(sim, seg, depth, meta["cam_T"][cam], meta["fovy"][cam]) if "bench_tex" in sim else None
-    return composite_arrays(rgb, bare, seg, depth, bg, bg_depth, bench), (255 * bg).astype(np.uint8)
+    room_px = ~np.isin(seg, FG)  # the pixels the room draws
+    covered = (np.isfinite(bg_depth) | (bench[1] if bench is not None else False)) & room_px
+    cover = dict(
+        covered=float(covered.sum() / max(room_px.sum(), 1)),  # by the bench texture or the splat (alpha >= 0.5)
+        bench=float((bench[1] & room_px).sum() / max(room_px.sum(), 1)) if bench is not None else 0.0,
+    )
+    return composite_arrays(rgb, bare, seg, depth, bg, bg_depth, bench), (255 * bg).astype(np.uint8), cover
 
 
 def composite(room, inputs, out, sets=("frames",)):
     sim = torch.load(room / "splat_sim.pt")
     n, t0 = 0, time.time()
+    covers = {"front": [], "wrist": []}
     for s in sets:
         for meta in sorted(Path(inputs).glob(f"{s}/**/meta.json")):
             fd = meta.parent
             od = Path(out) / fd.relative_to(inputs)
             od.mkdir(parents=True, exist_ok=True)
             for cam in ("front", "wrist"):
-                img, bg = composite_frame(sim, fd, cam)
+                img, bg, cover = composite_frame(sim, fd, cam)
+                covers[cam].append(cover)
                 im = Image.fromarray(img)
                 im.save(od / f"{cam}_448.png")
                 im.resize((224, 224), Image.LANCZOS).save(od / f"{cam}_224.png")
@@ -330,7 +383,12 @@ def composite(room, inputs, out, sets=("frames",)):
                 Image.fromarray(bg).save(od / f"{cam}_bg_448.png")
                 (od / f"{cam}.json").write_text(json.dumps(dict(room=room.name)))
                 n += 1
-    print(f"[splat] {n} composites from {room.name}, {(time.time() - t0) / max(n, 1) * 1000:.0f} ms each")
+    summary = {
+        cam: {k: float(np.mean([c[k] for c in v])) for k in ("covered", "bench")} for cam, v in covers.items() if v
+    }
+    (Path(out) / "coverage.json").write_text(json.dumps(summary, indent=1))
+    print(f"[splat] {n} composites from {room.name}, {(time.time() - t0) / max(n, 1) * 1000:.0f} ms each; "
+          f"room pixels covered (bench texture or splat): {json.dumps(summary)}")
 
 
 def fly(room, out, size=448, fps=16):
