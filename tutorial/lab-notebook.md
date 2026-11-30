@@ -3115,11 +3115,13 @@ training). All 500 clean demonstrations replayed and exported (0 failed). Three 
 per frame a poor guide here:
 - **Niceness.** At `nice 10` the Blender processes got one core each and the GPU sat at 0 to 16%: 1.7 s per image.
   At `nice 5` (the benchmark's), 0.33 s per frame of both cameras over two processes.
-- **Kernel compiles.** Cycles compiles its OptiX kernels for the shader features a scene uses, and a look that
-  brings a new combination (a cutting mat's maths nodes, a subsurface material, a light) stopped a process for
-  minutes on the loaded CPUs; the driver's shared 256 MB cache also evicted the kernels between processes. Blender
-  processes now get a 4 GB cache, and every scene carries a 1 mm cube 100 m under the floor with every feature the
-  looks use, so a process compiles once.
+- **Kernel compiles.** Cycles compiles its OptiX kernels for the features a scene uses, single-threaded, 4 to 24
+  minutes on the loaded CPUs, and here nothing kept them between processes (OptiX's own cache stayed at 2 MB). A look
+  that brought a new combination (a cutting mat's maths nodes, a subsurface material, a light) stopped a process to
+  compile again, and so did **every episode's first frame**: it has no object motion (the keyframes start there), a
+  scene without motion is another kernel, and the second frame switched back. Every scene now carries a 1 mm cube 100
+  m under the floor that always moves and uses every shader feature the looks use, with a dim light beside it: one
+  compile per process.
 - **The GPU's other tenant**: the same frames took 3 s per image beside a training run at 98%.
 
 Closed loop with path tracing in the loop works end to end (`pt_eval.py` under `eval.sh`): 3 episodes of a

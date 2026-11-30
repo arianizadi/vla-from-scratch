@@ -52,6 +52,7 @@ def blender_env(device, gpu=None):
     # Cycles' OptiX kernels are compiled by the driver once and kept in its cache; the default cache (256 MB, shared
     # with every CUDA program of the account) evicts them, and each Blender process then compiles for minutes
     env.setdefault("CUDA_CACHE_MAXSIZE", str(4 << 30))
+    env.setdefault("OPTIX_CACHE_MAXSIZE", str(8 << 30))
     if os.environ.get("PATHTRACE_CUDA_CACHE"):
         env["CUDA_CACHE_PATH"] = os.environ["PATHTRACE_CUDA_CACHE"]
     return env

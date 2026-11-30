@@ -410,8 +410,16 @@ def every_feature(sc, root, look):
         me = primitive_mesh(name, MJ_BOX, (0.0005, 0.0005, 0.0005))
         me.materials.append(None)
         ob = bpy.data.objects.new(name, me)
-        ob.location = (0, 0, -100)
         sc.scene.collection.objects.link(ob)
+        # always moving: the first frame of an episode has no motion of its own, and a scene without object motion
+        # is another kernel (compiled again whenever the motion comes and goes)
+        ob.location = (0, 0, -100)
+        ob.keyframe_insert("location", frame=-100000)
+        ob.location = (1000, 0, -100)
+        ob.keyframe_insert("location", frame=100000)
+        for fc in ob.animation_data.action.fcurves:
+            for k in fc.keyframe_points:
+                k.interpolation = "LINEAR"
     ob = bpy.data.objects[name]
     bench = next((m for m in look["materials"].values() if m.get("kind") == "textured"), None)
     mats = [make_material(dict(kind="cutting_mat", colour=(0.1, 0.2, 0.1), line_colour=(0.7, 0.7, 0.7), pitch=0.01),
