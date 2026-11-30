@@ -2,22 +2,26 @@
 
 For each frame and camera (photo_inputs.py's masks, photo_repaint.py's repaints):
 
-  - re-segmentation: SAM 2.1 (hiera-large) prompted on the repaint with each part's box from the simulator, widened by
-    WIDEN of the image so that a part that moved is still inside it, and no point inside it; the same prompt on the
-    simulator's own render gives SAM's own error (the ceiling). IoU against the simulator's mask, at 448 and 224, for the
-    gripper (gripper base and jaws), the target object and the arm.
-  - offsets: the centroid of each re-segmented part against the simulator mask's, and the gripper-to-target vector's
-    error, in pixels at 224 (the policy's resolution).
+  - re-segmentation: SAM 2.1 (hiera-large) prompted with each part's box from the simulator, widened by WIDEN of its
+    size so that a part that moved a little is still inside it, and the point deepest inside the part (a part that
+    moved off that point loses it), once on the repaint and once on
+    the simulator's own render. The IoU between the two (iou448, iou224) is the measure: it asks whether SAM finds the
+    same part in the same place, whatever SAM's own errors on these renders are (a box prompt around the jaws alone
+    may make SAM take more than the part on the render too: iou448_sam_on_sim, against the simulator's mask, records how far
+    SAM itself is from the truth, and iou448_truth the repaint's re-segmentation against the truth). Parts: the tool
+    (the last link with the gripper: what SAM sees as one object), the gripper alone, the target, the arm.
+  - offsets: the centroid of each part's re-segmentation on the repaint against on the render, and the error of the
+    tool-to-target vector, in pixels at 224 (the policy's resolution).
   - DINOv2 (with registers, base, 448 px) patch features: cosine between the render's and the repaint's features on the
-    target's and the gripper's patches (same place), and the shift (in patches) at which the repaint's features best
+    target's and the tool's patches (same place), and the shift (in patches) at which the repaint's features best
     match the render's target patches.
   - realism: CLIP ViT-B/32 zero-shot probability of "a photograph" against "a 3D render" (a coarse realism score; the
     simulator's renders score it too).
 
-A repaint is accepted when the gripper's and the target's IoU at 448 reach --iou (default 0.8 / 0.7) and the gripper,
-the target and the gripper-to-target vector each move less than --max_px pixels at 224.
+A repaint is accepted when the tool's and the target's IoU at 448 reach --iou (default 0.85 / 0.75) and the tool,
+the target and the tool-to-target vector each move less than --max_px pixels at 224 (default 2).
 
-  python -m sim.pickup.photo_check --inputs <inputs> --repaints <dir> [--repaints <dir2> ...] --out <dir>/check.json
+  python -m sim.pickup.photo_check --inputs <inputs> --repaints <dir> [<dir2> ...]   (writes <dir>/check.json)
 
 Clips (photo_inputs.py `clips`): flicker, the mean absolute change of the repaint between consecutive frames on the
 pixels where the simulator's render did not change (background and table), against the render's own (zero) and in
@@ -34,8 +38,8 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 
-PARTS = {"gripper": 3, "target": 4, "hand": 6, "arm": 2}
-WIDEN = 0.03  # the prompt box widened by this fraction of the image each side
+PARTS = {"tool": (3, 6), "gripper": (3,), "target": (4,), "arm": (2,)}  # tool: the hand and the gripper
+WIDEN = 0.15  # the prompt box widened by this fraction of its own size each side (at least 1% of the image)
 SAM = os.environ.get("PICKUP_SAM2", "facebook/sam2.1-hiera-large")  # a hub id or a local copy
 
 
@@ -56,9 +60,15 @@ class Checker:
             self.text = F.normalize(self.clip.get_text_features(**t), dim=-1)
 
     @torch.no_grad()
-    def segment(self, img: Image.Image, boxes):
-        """SAM masks (bool, image size) for a list of [x0, y0, x1, y1] boxes."""
-        inputs = self.sam_proc(images=img, input_boxes=[boxes], return_tensors="pt").to(self.device)
+    def segment(self, img: Image.Image, boxes, points):
+        """SAM masks (bool, image size) for a list of [x0, y0, x1, y1] boxes, each with one point inside the part."""
+        inputs = self.sam_proc(
+            images=img,
+            input_boxes=[boxes],
+            input_points=[[[p] for p in points]],
+            input_labels=[[[1] for _ in points]],
+            return_tensors="pt",
+        ).to(self.device)
         out = self.sam(**inputs, multimask_output=False)
         masks = self.sam_proc.post_process_masks(out.pred_masks.cpu(), inputs["original_sizes"].cpu())[0]
         return masks[:, 0].numpy().astype(bool)
@@ -82,13 +92,27 @@ def box_of(mask, widen):
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
         return None
-    w = widen * mask.shape[0]
+    # the 0.5th to 99.5th percentiles: the segmentation render leaves a few stray pixels of a part far from it
+    x0, x1 = np.percentile(xs, [0.5, 99.5])
+    y0, y1 = np.percentile(ys, [0.5, 99.5])
+    w = max(widen * max(x1 - x0, y1 - y0), 0.01 * mask.shape[0])
     return [
-        float(max(0, xs.min() - w)),
-        float(max(0, ys.min() - w)),
-        float(min(mask.shape[1] - 1, xs.max() + w)),
-        float(min(mask.shape[0] - 1, ys.max() + w)),
+        float(max(0, x0 - w)),
+        float(max(0, y0 - w)),
+        float(min(mask.shape[1] - 1, x1 + w)),
+        float(min(mask.shape[0] - 1, y1 + w)),
     ]
+
+
+def inside(mask):
+    """The point of a part farthest from its edge (its largest piece's), [x, y]."""
+    import cv2
+
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])) if n > 1 else 0
+    dist = cv2.distanceTransform((lab == big).astype(np.uint8), cv2.DIST_L2, 5)
+    y, x = np.unravel_index(int(np.argmax(dist)), dist.shape)
+    return [float(x), float(y)]
 
 
 def down(mask, size):
@@ -109,32 +133,35 @@ def check_frame(ck, frame_dir, rep_dir, cam, gen_size=1024):
     seg = np.array(Image.open(frame_dir / f"seg_{cam}_{gen_size}.png"))
     sim_img = Image.open(frame_dir / f"rgb_{cam}_{gen_size}.png").convert("RGB")
     rep_img = Image.open(rep_dir / f"{cam}_{gen_size}.png").convert("RGB")
-    truth = {p: seg == c for p, c in PARTS.items()}
-    parts = [p for p in PARTS if truth[p].sum() >= 4]
+    truth = {p: np.isin(seg, c) for p, c in PARTS.items()}
+    parts = [p for p in PARTS if truth[p].sum() >= 16]
     boxes = [box_of(truth[p], WIDEN) for p in parts]
+    points = [inside(truth[p]) for p in parts]
     res = dict(parts={})
     if parts:
-        on_rep = ck.segment(rep_img, boxes)
-        on_sim = ck.segment(sim_img, boxes)
+        on_rep = ck.segment(rep_img, boxes, points)
+        on_sim = ck.segment(sim_img, boxes, points)
         scale = 224 / gen_size
         for p, mr, ms in zip(parts, on_rep, on_sim, strict=True):
             r = dict(px=int(truth[p].sum()))
             for s in (448, 224):
                 t = down(truth[p], s)
-                r[f"iou{s}"] = iou(down(mr, s), t)
-                r[f"iou{s}_sam_on_sim"] = iou(down(ms, s), t)
-            ct, cr = centroid(truth[p]), centroid(mr)
-            r["shift_px224"] = float(np.linalg.norm(cr - ct) * scale) if cr is not None else float("inf")
-            r["_c_true"], r["_c_rep"] = (ct * scale).tolist(), (cr * scale).tolist() if cr is not None else None
+                r[f"iou{s}"] = iou(down(mr, s), down(ms, s))  # the repaint's re-segmentation against the render's
+                r[f"iou{s}_truth"] = iou(down(mr, s), t)  # ... against the simulator's mask
+                r[f"iou{s}_sam_on_sim"] = iou(down(ms, s), t)  # SAM's own error on the render
+            cs, cr = centroid(ms), centroid(mr)
+            r["shift_px224"] = float(np.linalg.norm(cr - cs) * scale) if cr is not None and cs is not None else 99.0
+            r["_c_sim"] = (cs * scale).tolist() if cs is not None else None
+            r["_c_rep"] = (cr * scale).tolist() if cr is not None else None
             res["parts"][p] = r
-        g, t = res["parts"].get("gripper"), res["parts"].get("target")
-        if g and t and g["_c_rep"] and t["_c_rep"]:
-            v_true = np.subtract(t["_c_true"], g["_c_true"])
+        g, t = res["parts"].get("tool"), res["parts"].get("target")
+        if g and t and g["_c_rep"] and t["_c_rep"] and g["_c_sim"] and t["_c_sim"]:
+            v_sim = np.subtract(t["_c_sim"], g["_c_sim"])
             v_rep = np.subtract(t["_c_rep"], g["_c_rep"])
-            res["grip_to_target_err_px224"] = float(np.linalg.norm(v_rep - v_true))
+            res["grip_to_target_err_px224"] = float(np.linalg.norm(v_rep - v_sim))
     # DINOv2 patch features on the target's and the gripper's patches
     fs, fr = ck.dino_feats(sim_img), ck.dino_feats(rep_img)
-    for p in ("target", "gripper"):
+    for p in ("target", "tool"):
         m32 = torch.from_numpy(down(truth[p], 32)).to(fs.device)
         if m32.sum() == 0:
             continue
@@ -155,7 +182,7 @@ def check_frame(ck, frame_dir, rep_dir, cam, gen_size=1024):
 
 
 def accepted(r, iou_g, iou_t, max_px):
-    g, t = r["parts"].get("gripper"), r["parts"].get("target")
+    g, t = r["parts"].get("tool"), r["parts"].get("target")
     ok = True
     if g:
         ok &= g["iou448"] >= iou_g and g["shift_px224"] <= max_px
@@ -201,7 +228,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--inputs", required=True)
     ap.add_argument("--repaints", nargs="+", required=True)
-    ap.add_argument("--iou", type=float, nargs=2, default=[0.8, 0.7], help="gripper, target IoU at 448")
+    ap.add_argument("--iou", type=float, nargs=2, default=[0.85, 0.75], help="tool, target IoU at 448")
     ap.add_argument("--max_px", type=float, default=2.0, help="largest shift at 224 accepted")
     ap.add_argument("--gen_size", type=int, default=1024)
     ap.add_argument("--device", default="cuda")
@@ -237,9 +264,9 @@ def summarize(rows):
         for p in PARTS:
             pr = [r["parts"][p] for r in rr if p in r["parts"]]
             if pr:
-                for k in ("iou448", "iou224", "iou448_sam_on_sim", "shift_px224"):
+                for k in ("iou448", "iou224", "iou448_truth", "iou448_sam_on_sim", "shift_px224"):
                     d[f"{p}_{k}_median"] = float(np.median([x[k] for x in pr]))
-        for k in ("grip_to_target_err_px224", "dino_cos_target", "dino_cos_gripper", "dino_cos_all", "photo_prob", "photo_prob_sim"):
+        for k in ("grip_to_target_err_px224", "dino_cos_target", "dino_cos_tool", "dino_cos_all", "photo_prob", "photo_prob_sim"):
             v = [r[k] for r in rr if k in r]
             if v:
                 d[f"{k}_median"] = float(np.median(v))

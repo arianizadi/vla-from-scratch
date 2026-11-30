@@ -2821,6 +2821,55 @@ samples 0 of 50. **Episodes must start as the demonstrations do**: from the home
 starts from a random pose in front (`--random_start`), as the demonstrations do. On the real arm the policy should be
 handed the arm at such a pose, not at home (or the data must include starts from home).
 
+## Training on frames that look real
+
+In progress (from 2026-11-29, machine B). The question: keep MuJoCo's physics and the recorded actions, and repaint
+every frame as a photograph with an image or video generator conditioned on the simulator's own geometry; does a policy
+trained on those frames hold better on looks it never saw (today 13 to 19 points below the trained looks) and, later,
+on the real arm? Phase A asks whether a repaint keeps the geometry a policy needs (the gripper and the target where the
+simulator has them, to a few pixels); phase B trains on repaints against the procedural looks, three seeds each.
+
+**Inputs** (`sim/pickup/photo_inputs.py`). From `ar4_pick_target_2k_rs_tail10` (the 6 mm pads model, the pick
+camera): 216 frames, 4 per episode at 15, 45, 70 and 90% of its length, from 54 episodes spread over the 2000; and 4
+clips of 24 consecutive frames around the jaws closing (flicker). Each is replayed from its recorded commands and drawn
+in the plain look by both cameras at 224, 448 and 1024 pixels, with its depth and a segmentation (background, table,
+arm, hand: the last link with the gripper's housing and the camera's bracket, gripper: its base and jaws, target, other
+objects). Drawn again, the frames match the pick-camera set's plain copies to 0.7 to 1.1 grey levels per pixel (its
+JPEG). Found on the way: the code at the repository's head does not replay seed 129 (it leaves the recorded states at
+frame 32); the code the pick-camera sets were drawn with (commit `ec5b7fb` with its uncommitted pick camera and
+`--from_actions`) replays all 58 episodes. A collection replays only with the code that drew it, as the AR4 section
+says; that code is not in the repository's history.
+
+**The geometry check** (`sim/pickup/photo_check.py`). SAM 2.1 (hiera-large) is prompted with each part's box from
+the simulator, widened by 15% of its size, and the point deepest inside the part, once on the repaint and once on the
+simulator's own render; the measure is the IoU between the two masks, the shift of their centroids and the error of
+the tool-to-target vector, in pixels at 224. Compared with the simulator's masks instead, a box alone made SAM take
+most of the hand for the jaws (IoU 0.11 on the render itself), so the check asks only whether SAM finds the same part
+in the same place in both images. Checked on 16 frames (8 front, 8 wrist), as rendered and shifted 4 pixels at 224:
+
+| | accepted | tool IoU 448 | target IoU 448 | tool shift, px | target shift, px | tool-to-target error, px |
+|---|---|---|---|---|---|---|
+| as rendered, front | 8/8 | 1.00 | 1.00 | 0.0 | 0.0 | 0.0 |
+| as rendered, wrist | 8/8 | 1.00 | 1.00 | 0.0 | 0.0 | 0.0 |
+| shifted 4 px, front | 0/8 | 0.59 | 0.32 | 5.6 | 2.9 | 3.6 |
+| shifted 4 px, wrist | 1/8 | 0.78 | 0.84 | 3.3 | 3.9 | 7.0 |
+
+(medians; accepted: tool IoU 0.85 or more, target 0.75 or more, every shift and the vector's error 2 pixels or less).
+SAM's own masks on the render against the simulator's: gripper 0.82 (front), target 0.57 (front, about 10 pixels
+wide at 224) and 0.99 (wrist), tool 0.47 to 0.52. The check also records DINOv2 patch cosine on the target's and the
+tool's patches, a CLIP photo-against-render score, and flicker on the clips.
+
+**Generators and licences.** Qwen-Image-Edit-2511 (Apache-2.0); FLUX.2-klein-9B (**FLUX Non-Commercial License**:
+research only, nothing trained on its images can be used commercially); SAM 2.1 (Apache-2.0); CLIP ViT-B/32 (MIT);
+Cosmos3-Nano-Sim-Transfer (OpenMDW-1.1, commercial use allowed). Cosmos3-Nano-Sim-Transfer does not run in diffusers
+(its pipeline exists only in vLLM-Omni and SGLang servers, which need Docker here): it needs NVIDIA's cosmos-framework
+(installed in its own environment, not yet run). For the generated-room track: FlashWorld is CC BY-NC-SA, and every
+HunyuanWorld licence forbids using its outputs to improve another model, so their scenes cannot train a policy.
+
+**Status.** Every GPU on machine B is held by training runs; no repaint has run yet. The sweep
+(`sim/pickup/scripts/photo_sweep.sh`: the render, its blur, its depth, depth with segmentation, render with depth;
+SDEdit strengths 0.6 and 0.8; both generators; 24 frames, both cameras) waits for a free GPU.
+
 
 **Operations, 2026-11-30.** One GPU of machine B developed a hardware fault ("requires reset", not fixable without
 admin rights): the clean `prune` re-render rendering on it stopped at 246 of 256 jobs with its workers spinning and
