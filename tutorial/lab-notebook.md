@@ -3028,6 +3028,23 @@ the arm's scratch data to its state as built and drops its cached starts (`Arm.r
 another matches a fresh one over every frame (three pairs, `pick_target` and `prune_one`). This is the likely cause of
 the 13 DART `prune` episodes that did not replay: their collection's workers ran episodes back to back.
 
+**The pick camera pays off from checkpoint 5 (2.5M samples).** 50 episodes each, random starts, unpicked layouts from
+seed 1,000,000 (runs still training, 5M samples in all):
+
+| Run | ckpt 4 | ckpt 5 | ckpt 6 | ckpt 7 | ckpt 8 | best so far |
+|---|---|---|---|---|---|---|
+| far camera, DINOv2 DART s42 (finished) | 3 | 12 | 17 | 21 | 32 | 32 (ckpt 8; 19 at the end) |
+| far camera, DINOv3 DART s44 (finished) | 6 | 12 | 15 | 11 | 17 | 19 (ckpt 9; 14 at the end) |
+| pick camera, DINOv2 DART s42 | 7 | 32 | 32 | | | 32 |
+| pick camera, DINOv2 DART s43 | 3 | 14 | | | | 14 |
+| pick camera, DINOv2 no DART s42 | 17 | 20 | 27 | 24 | | 27 |
+| pick camera, DINOv3 DART s42 | 17 | 19 | 27 | 29 | 28 | 29 |
+| pick camera, DINOv3 no DART s42 | 6 | 8 | 13 | 11 | 19 | 19 |
+
+Once the policies learn where the object is (named object nearest at the close: 84 to 100% from checkpoint 5), the
+median miss falls to 12 to 18 mm on the pick camera against 18 to 45 mm on the far one at the same checkpoints. Seed
+spread is large (DINOv2 DART: 32 against 14 at checkpoint 5). DART against no DART is not settled at one seed each.
+
 **The data's code, committed.** The pick-camera sets (`ar4_pick_target_2k_rs_tail10_pc`, `..._dart02_pc`) were drawn
 from `ec5b7fb` with uncommitted changes (the pick camera fixed in `env.py`, `rerender.py --from_actions`); main does
 not replay those collections (the expert and the arm changed after `ec5b7fb`; seed 129 leaves its recording). That
