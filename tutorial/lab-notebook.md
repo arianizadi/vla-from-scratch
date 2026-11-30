@@ -2995,8 +2995,18 @@ consistent room at any pose, and drawing a frame into it costs milliseconds inst
 | v0, room00 | the pipeline end to end | seed 361 s (Qwen, 1024 px, 20 steps, CPU offload, shared GPU); videos 448, 391, 673 s; splat 180 s (37 views, L1 0.04 after 3000 steps); scale 0.544 from 230,940 bench pixels; composites 308 ms a frame | the objects were missing from every front composite (a depth test against the splat: its bench a few millimetres above the simulator's hid them); the wrist camera's view a blur of large Gaussians centimetres from the lens |
 | v1, room00 | the bench top from the rectified seed texture; the foreground always drawn (no depth test) | composites 437 to 447 ms a frame (624: 216 frames and 96 clip frames, both cameras) | front: the objects on a real cutting mat with the arm's shadow; wrist: the mat sharp under the jaws, the area beyond the bench a blurred splat; the seed's red screwdrivers lie beside the objects (lookalikes of the red cube); Qwen drew a bench smaller than the simulator's, so shelves stand where the simulator's bench extends, near the arm's base |
 
-Films for the user: `vla-ar4-06-env-v1-room00.mp4` and `.png` (fly-through of the splat along the three paths, then
-recorded frames: sim | composite, front and wrist).
+| v2, room00 | the bench's outline held (the table's tokens within 3 of its outline to 0.97, its surface free); the seed prompt names no tools and asks for a bare bench that fills the view; the push-in path to 70% of the distance, 30 degrees down; 6000 splat steps | seed 352 s; videos 590 s (push-in) and about 10 min each (the machine at a load of 100 to 300); splat 135 s (L1 0.02 to 0.03 late in the fit); scale 0.441 from 229,608 bench pixels; composites 0.52 s a frame | front: the generated bench now covers the simulator's (a large cutting mat, nothing on it near the objects); wrist: the mat sharp under the jaws, but where the wrist camera looks past the bench's edge (the simulator's floor) the splat is still a blur, a region no camera path saw |
+
+Films for the user: `vla-ar4-06-env-v1-room00.mp4`, `vla-ar4-07-env-v2-room00.mp4` and their `.png` contact sheets
+(fly-through of the splat along the three paths, recorded frames sim | composite, front and wrist, and for v2 four
+clips of consecutive frames).
+
+**Training sets in the rooms** (`photo_room_data.py`): the pick sets replayed from their recorded commands (states
+checked every frame) and every copy drawn in a room, rerender.py's layout. The replay must run with the numerical
+libraries the data was drawn with: in the 3D environment (numpy 2.5.5, scipy 1.18.1) the random start's inverse
+kinematics came out a float step apart and seed 0 left its recording at frame 52; pinned to the drawing environment's
+numpy 2.4.4 and scipy 1.17.1 it replays. Cost, one process: 0.12 s per frame and copy (both cameras, 224 px) once the
+splat is kept on the GPU (moving it there for every image had cost more than the rest).
 
 **Phase A, as it stands.** A repaint can keep the simulator's geometry to the pixel (FLUX.2-klein with the region
 lock: the tool 0.0 px in all 64 images, the target 0.1 to 0.6 px, 57% of images accepted, 88% with the bench's
