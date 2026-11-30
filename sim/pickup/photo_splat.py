@@ -173,14 +173,15 @@ def bench_texture(seed, front_T, fovy, sim_depth):
 
     x0, x1, y0, y1 = BENCH
     nx, ny = int((x1 - x0) * 1000 / TEX_MM), int((y1 - y0) * 1000 / TEX_MM)
-    xs, ys = np.meshgrid(x0 + (np.arange(nx) + 0.5) * TEX_MM / 1000, y0 + (np.arange(ny) + 0.5) * TEX_MM / 1000)
-    pts = np.stack([xs, ys, np.zeros_like(xs), np.ones_like(xs)], -1)  # [ny, nx, 4], world
-    cam = pts @ np.linalg.inv(front_T).T
+    xs = (x0 + (np.arange(nx, dtype=np.float32) + 0.5) * TEX_MM / 1000)[None, :]
+    ys = (y0 + (np.arange(ny, dtype=np.float32) + 0.5) * TEX_MM / 1000)[:, None]
+    M = np.linalg.inv(np.asarray(front_T, np.float64)).astype(np.float32)  # camera-from-world; the texels at z = 0
+    cx, cy, z = (M[i, 0] * xs + M[i, 1] * ys + M[i, 3] for i in range(3))  # [ny, nx] each, by broadcasting
     size = seed.shape[0]
-    f = 0.5 * size / np.tan(np.radians(fovy) / 2)
-    z = cam[..., 2]
-    u = (f * cam[..., 0] / np.maximum(z, 1e-6) + size / 2 - 0.5).astype(np.float32)
-    v = (f * cam[..., 1] / np.maximum(z, 1e-6) + size / 2 - 0.5).astype(np.float32)
+    f = np.float32(0.5 * size / np.tan(np.radians(fovy) / 2))
+    zs = np.maximum(z, np.float32(1e-6))
+    u = f * cx / zs + np.float32(size / 2 - 0.5)
+    v = f * cy / zs + np.float32(size / 2 - 0.5)
     tex = cv2.remap(seed.astype(np.float32) / 255, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
     d = cv2.remap(sim_depth.astype(np.float32), u, v, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     valid = (z > 0) & (u >= 0) & (u < size - 1) & (v >= 0) & (v < size - 1) & (np.abs(d - z) < 0.005)
@@ -251,28 +252,30 @@ def bench_pixels(sim, seg, depth, T, fovy):
 
     size = depth.shape[0]
     f = 0.5 * size / np.tan(np.radians(fovy) / 2)
-    v, u = np.mgrid[0:size, 0:size].astype(np.float32) + 0.5
-    cam = np.stack([(u - size / 2) / f * depth, (v - size / 2) / f * depth, depth, np.ones_like(depth)], -1)
-    w = cam @ np.asarray(T, np.float32).T
+    g = (np.arange(size, dtype=np.float32) + 0.5 - size / 2) / np.float32(f)
+    cx, cy, cz = g[None, :] * depth, g[:, None] * depth, depth  # camera coordinates (OpenCV), [size, size] each
+    T = np.asarray(T, np.float32)
+    w = [T[i, 0] * cx + T[i, 1] * cy + T[i, 2] * cz + T[i, 3] for i in range(3)]  # world x, y, z
     x0, _, y0, _ = BENCH
-    tu = ((w[..., 0] - x0) * 1000 / TEX_MM - 0.5).astype(np.float32)
-    tv = ((w[..., 1] - y0) * 1000 / TEX_MM - 0.5).astype(np.float32)
+    tu = ((w[0] - x0) * 1000 / TEX_MM - 0.5).astype(np.float32)
+    tv = ((w[1] - y0) * 1000 / TEX_MM - 0.5).astype(np.float32)
     tex = sim["bench_tex"].float().numpy()
     valid = sim["bench_valid"].numpy().astype(np.uint8)
     col = cv2.remap(tex, tu, tv, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
     ok = cv2.remap(valid, tu, tv, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
-    return col, ok & (seg == 1) & (np.abs(w[..., 2]) < 0.004)
+    return col, ok & (seg == 1) & (np.abs(w[2]) < 0.004)
 
 
 def composite_arrays(rgb, bare, seg, depth, bg, bg_depth, bench=None):
     """The simulator's arm, gripper and objects (`seg` in FG) over the room: on the simulator's bench top the bench
     texture where it has one (`bench`: bench_pixels' output), elsewhere the splat's image `bg`, the bench darkened by
-    the ratio of the simulator's bench with and without them (their shadows). The foreground is drawn unless the splat
-    is 10 cm or more in front of it (a room's surface a few millimetres above the simulator's bench hid the objects).
+    the ratio of the simulator's bench with and without them (their shadows). The foreground is always drawn: a depth
+    test against the splat hid the objects (a room's surface millimetres above the simulator's bench) and, at the wrist
+    camera, the splat's large Gaussians a few centimetres from the lens hid them too.
     rgb, bare: uint8; bg: 0-1; depths in metres. Returns uint8."""
     rgb = np.asarray(rgb, np.float32) / 255
     bare = np.asarray(bare, np.float32) / 255
-    fg = np.isin(seg, FG) & (depth < bg_depth + 0.10)
+    fg = np.isin(seg, FG)
     if bench is not None:
         col, ok = bench
         bg = np.where(ok[..., None], col, bg)

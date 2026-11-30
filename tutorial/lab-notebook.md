@@ -2928,6 +2928,38 @@ Gallery and film of version 1 for the user (not in the repo: FLUX.2-klein is non
 `vla-ar4-04-repaint-v1-klein-region-lock.mp4` and `.png` (sim front and wrist, then the repaint, labelled with the
 check's verdict).
 
+**Generated rooms** (`photo_rooms.py`, `photo_orbit.py`, `photo_splat.py`, `scripts/photo_rooms.sh`; Apache-2.0
+models only, so that the rooms can be training data). A room is made once and is 3D, so both cameras see one
+consistent room at any pose, and drawing a frame into it costs milliseconds instead of a generator's minute:
+
+1. **Seed**: the bench with the arm and the objects hidden, drawn by the front camera at 1024 px, repainted by
+   Qwen-Image-Edit-2511 with the bench's outline held (`--lock_table`) and a prompt from bank A (training rooms) or
+   B (held-out rooms).
+2. **Videos**: Wan2.2-Fun-5B-Control-Camera (VideoX-Fun, float8, CPU offload) from the seed along three camera paths
+   written from the front camera's pose (`photo_rooms.paths`: orbits of 35 degrees left and right about the vertical
+   through the camera's aim point, and a push-in over 55% of the distance pitching 25 degrees down, toward the wrist
+   camera's distances), 49 frames at 704 x 704, 30 steps.
+3. **Splat**: MapAnything (Apache variant) on the seed and every 4th frame of the three videos (37 views; metric depth,
+   poses, the seed's camera as the world), 600,000 of its points as the first Gaussians, then 3000 steps of photometric
+   L1 (gsplat 1.5.3, built for the L40S).
+4. **Registration**: the seed's camera is the front camera; the scale is the median ratio of the simulator's depth to
+   MapAnything's on the bench's pixels of the seed.
+5. **Composite**: per frame, the splat drawn from the camera's pose (front: fixed; wrist: the hand's pose at that
+   frame, from photo_inputs.py's `cam_T`); on the simulator's bench top, a texture rectified out of the seed (0.5 mm
+   texels on the bench plane, sampled per pixel through the simulator's depth), sharp where the splat is a blur; the
+   simulator's arm, gripper and objects over it; their shadows carried as the ratio of the simulator's bench with and
+   without them (photo_inputs.py draws both).
+
+**Version log of the generated rooms:**
+
+| Version | What changed | Measured | Seen |
+|---|---|---|---|
+| v0, room00 | the pipeline end to end | seed 361 s (Qwen, 1024 px, 20 steps, CPU offload, shared GPU); videos 448, 391, 673 s; splat 180 s (37 views, L1 0.04 after 3000 steps); scale 0.544 from 230,940 bench pixels; composites 308 ms a frame | the objects were missing from every front composite (a depth test against the splat: its bench a few millimetres above the simulator's hid them); the wrist camera's view a blur of large Gaussians centimetres from the lens |
+| v1, room00 | the bench top from the rectified seed texture; the foreground always drawn (no depth test) | composites 437 to 447 ms a frame (624: 216 frames and 96 clip frames, both cameras) | front: the objects on a real cutting mat with the arm's shadow; wrist: the mat sharp under the jaws, the area beyond the bench a blurred splat; the seed's red screwdrivers lie beside the objects (lookalikes of the red cube); Qwen drew a bench smaller than the simulator's, so shelves stand where the simulator's bench extends, near the arm's base |
+
+Films for the user: `vla-ar4-06-env-v1-room00.mp4` and `.png` (fly-through of the splat along the three paths, then
+recorded frames: sim | composite, front and wrist).
+
 **Status.** The sweep goes on (Qwen with the lock, the bench at 0.985, lock 0.8, and from noise: the render, its
 depth, depth with segmentation, its blur, render with depth). Cosmos3-Nano-Sim-Transfer did not start: its layer
 streaming refuses a causal model ("CPU offload requires non-causal two_way attention"), and in full it needs about 37 GB,
