@@ -855,6 +855,8 @@ class PickupEnv:
         rng = np.random.default_rng(seed)
         m, d = self.model, self.data
         mujoco.mj_resetData(m, d)
+        if getattr(self, "_arm", None) is not None:
+            self._arm.reset()  # its scratch data and caches (arm.Arm.reset): an episode must not depend on the last one
         nj = self.nj
         q0 = HOME_Q + rng.normal(0, 0.03, nj)
         d.qpos[:nj] = q0

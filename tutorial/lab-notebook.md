@@ -2899,6 +2899,20 @@ far camera; and a 20 mm span at the target is 5.8 pixels wide in the pick camera
 at checkpoint 5, the next step is the image size where the objects are (a crop of the objects' area at a higher
 resolution as a third image, as the plant crop does for the shoots), not another camera pose.
 
+**Two artefacts in the AR4 simulation, fixed (found by the path-tracing work).** (1) The renderer's near clip plane is
+MuJoCo's default, 1% of the model's extent: 5.4 cm in these scenes. The wrist camera is 1.9 to 3.1 cm above the bench
+at a pick's close, so with back faces culled its image showed the floor *through* the bench at every grip, the moment
+that matters most. Now 2 mm (`rig.NEAR_CLIP_M`, AR4 scenes only); checked on wrist frames at the expert's close. Every
+AR4 set drawn before has it; the policies trained on them are evaluated with the code they were drawn with, so train
+and test agree, but the next round re-draws the pick and prune sets from their recorded commands with the 2 mm plane
+(rendering only: the physics, and so the replays, are unchanged). (2) An episode depended on the episodes run before
+it in the same process: the arm's inverse kinematics keeps a scratch copy of the simulator, whose other joints (the
+jaws, the objects) were left by the last episode and moved its solutions by about 1e-6 rad; a start drawn that way
+parted from a fresh process's replay after 19 to 39 frames (stand-in model, three seed pairs). `env.reset` now resets
+the arm's scratch data to its state as built and drops its cached starts (`Arm.reset`); after it, an episode run after
+another matches a fresh one over every frame (three pairs, `pick_target` and `prune_one`). This is the likely cause of
+the 13 DART `prune` episodes that did not replay: their collection's workers ran episodes back to back.
+
 **The data's code, committed.** The pick-camera sets (`ar4_pick_target_2k_rs_tail10_pc`, `..._dart02_pc`) were drawn
 from `ec5b7fb` with uncommitted changes (the pick camera fixed in `env.py`, `rerender.py --from_actions`); main does
 not replay those collections (the expert and the arm changed after `ec5b7fb`; seed 129 leaves its recording). That

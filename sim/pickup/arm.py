@@ -178,6 +178,16 @@ class Arm:
         self._wi = None if self.JOINT_COST is None else 1.0 / np.asarray(self.JOINT_COST, dtype=float)
         self.self_pairs = self._self_pairs()
         self._starts = {}
+        self._data0 = mujoco.MjData(m)  # the scratch data as built: every episode starts its planning from it
+        mujoco.mj_copyData(self._data0, m, self.data)
+
+    def reset(self):
+        """Forget the last episode: the scratch data back to its state as built, the cached starts dropped. Without it
+        the inverse kinematics of an episode depended (in the last bits of a float) on the episodes the process ran
+        before it, through the scratch data's other joints, and a replay in another process parted from its recording
+        a few dozen frames in."""
+        mujoco.mj_copyData(self.data, self.env.model, self._data0)
+        self._starts = {}
 
     def facing(self, pos):
         """A seed for the inverse kinematics toward `pos`: the home posture with joint 1 turned so that the gripper

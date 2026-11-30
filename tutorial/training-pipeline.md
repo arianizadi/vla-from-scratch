@@ -532,6 +532,8 @@ Each line is something we tried, with its number, so that nobody repeats it with
 | Evaluating a pick-camera run from a code copy older than the camera | would draw the old camera; caught before the first checkpoint: evaluate from the code the data was drawn with | [AR4] |
 | A GPU index in `CUDA_VISIBLE_DEVICES` after another GPU's fault | the faulty GPU drops out of CUDA's count: index 9 names nothing ("no CUDA GPUs") and 8 names GPU 9; `PICKUP_GPU` is passed on as the UUID | [AR4] |
 | Drawing a data set from uncommitted code | main did not replay the pick-camera sets (seed 129); the exact code committed after the fact (tag `data-ar4-pick-pc`; prune sets: `data-ar4-prune`), and `rerender.py` now records its commit (`+` when uncommitted) | [AR4] |
+| MuJoCo's default near clip plane in the AR4 scenes | 5.4 cm (a fraction of the model's extent) with back faces culled: the wrist image showed the floor through the bench at every grip; 2 mm (`rig.NEAR_CLIP_M`) | [AR4] |
+| Planning scratch data kept across episodes | the arm's inverse kinematics read its scratch data's other joints, left by the previous episode (differences of 1e-6 rad): replays in another process parted after 19 to 39 frames; `Arm.reset` at every `env.reset` | [AR4] |
 
 ## 6. Open problems, with current numbers
 
