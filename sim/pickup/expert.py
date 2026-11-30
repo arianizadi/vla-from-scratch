@@ -229,6 +229,7 @@ class ScriptedExpert:
         self.des_yaw = yaw
         self.des_R = R  # also set when a grasp from the side turns the gripper away from pointing down
         self.q_cmd = env.data.ctrl[: env.nj].copy()
+        self._q_sent = None  # (act: the joints last sent, for the speed cap across a new plan)
         self.replans = 0
         self.tracks = 0
         self.preamble = False  # take_over: still on the moves that only take_over makes (see there)
@@ -317,9 +318,9 @@ class ScriptedExpert:
     def replan(self):
         """Plan again from the arm as it is now (after the scene changed under the plan, e.g. the plate was turned by
         hand: scenario 'bump'), keeping what has been learned (the card read)."""
-        read = self.label_read
+        read, sent = self.label_read, getattr(self, "_q_sent", None)
         self.take_over()
-        self.label_read = read
+        self.label_read, self._q_sent = read, sent
 
     def label(self, lead_max=None, rejoin=REJOIN_RAD):
         """DAgger (collect.py --dagger): the expert's command for the state another controller (a learned policy) has
@@ -818,6 +819,18 @@ class ScriptedExpert:
         return True
 
     def act(self):
+        """The next command. For an arm with a joint speed cap (the AR4) the joints sent never jump: a plan made again
+        from an arm held back starts its set-point where the arm is, and the command is brought there at the cap."""
+        action = self._act()
+        if self.arm.JOINT_SPEED:
+            last = getattr(self, "_q_sent", None)
+            if last is not None:
+                step = self.arm.JOINT_SPEED / 20.0
+                action[: self.env.nj] = last + np.clip(action[: self.env.nj] - last, -step, step)
+            self._q_sent = action[: self.env.nj].astype(np.float64).copy()
+        return action
+
+    def _act(self):
         env = self.env
         if env.plant_task and "bumped" in env.events:  # scenario 'bump': the plate was turned under the plan
             self.replan()

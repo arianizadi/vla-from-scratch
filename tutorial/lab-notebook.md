@@ -2773,6 +2773,16 @@ beyond). On the user's word ("whatever makes testing easier") the private model'
 private model and its export script only); collections made before keep the 6 mm model (they replay only with the
 model file they were made with: `rerender.py` checks its hash). The expert re-measured on the long pads: below.
 
+The expert on the long pads (the code of `7a31320`, 200 layouts each, seeds from 0): `pick_cube` 192/200 (92-98%,
+as on the 6 mm pads), `pick_target` 190/200 (91-97%, 185 on 6 mm). With every approach (`--diverse`): `pick_cube`
+171/200 (80-90%; its last close top-down in 182 episodes, tilted in 1; the wrist's second branch in 11), `pick_target`
+172/200 (80-90%; top-down 164, tilted 19, of which 17 solved; second branch 14), `prune` 169/200 (79-89%: the flower
+touched in 15, out of time 12, the main stem pushed 4; 453 grips, 412 level from the side, 41 tilted, 390 on the
+wrist's second branch; height across the shoot 0.3 mm median for both bins). Broad approaches cost the expert about 10
+points: they are the motions the arm finds hardest, which is what the user wants practised. In the broad `prune` runs
+the commanded joints jumped by up to 2.3 rad in one step where the expert planned again from an arm held back (its
+set-point reset to where the arm was): a jump in the commands to fix before that data is trained on.
+
 **A replay bug, fixed.** The expert keyed its per-waypoint state (the jaws' half turn, joint-space moves, the stuck
 count) by `id()` of the plan's list; Python reuses ids, so the expert's choices depended on memory addresses and a
 `prune_one` collection did not replay (seed 27). The keys hold the plan itself now (`_WaypointKey`), and
