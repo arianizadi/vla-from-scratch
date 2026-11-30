@@ -2767,6 +2767,18 @@ pose (pointing to the side), a scripted move takes it to the ready pose in front
 and the policy is handed the arm there (`READY`, `eval.py --ready_start`), while the data and the evaluations start from
 random poses in front. The wrist camera's mount stays as the real arm has it: tilted grasps stay rare where it hits.
 
+**Sim change: jaw pads over the full jaw face.** The real arm's calibrated model drew each jaw's pad over the
+fingertip's last 6 mm only; the public jaw meshes have faces about 21 mm deep (18 mm behind the grip point to 3 mm
+beyond). On the user's word ("whatever makes testing easier") the private model's pads now cover the full face (the
+private model and its export script only); collections made before keep the 6 mm model (they replay only with the
+model file they were made with: `rerender.py` checks its hash). The expert re-measured on the long pads: below.
+
+**A replay bug, fixed.** The expert keyed its per-waypoint state (the jaws' half turn, joint-space moves, the stuck
+count) by `id()` of the plan's list; Python reuses ids, so the expert's choices depended on memory addresses and a
+`prune_one` collection did not replay (seed 27). The keys hold the plan itself now (`_WaypointKey`), and
+`rerender.py --from_actions` replays a collection made with `--park_reset` from its recorded commands (and its DART
+noise drawn again from the seed) without running the expert again; the AR4 pruning data was re-rendered that way.
+
 **The pipeline on the AR4** (2026-11-29/30, machine B, all ten GPUs). `pick_target`: 2000 clean demonstrations
 (seeds from 0, 2200 attempted, 174,315 frames, 156 s with 64 processes) and 2000 DART ones (0.02 rad, seeds from
 400,000, 3252 attempted, 189,706 frames, 347 s), each re-rendered in paired looks (lighting, camera, bench,
