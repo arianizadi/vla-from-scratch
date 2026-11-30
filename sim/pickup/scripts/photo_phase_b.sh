@@ -42,12 +42,14 @@ data)
   done ;;
 prep)
   cd "${PHOTO_EVAL_TREE:-.}"  # preprocessed with the code that trains on them
+  export PYTHONPATH="$PWD"  # the shared environment would import vla_foundry from another checkout
   for d in "${ROOMS[@]}"; do
     [ -f "data/preprocessed/${d}_1s/shards/stats.json" ] && continue
     PICKUP_WORKERS=${PICKUP_WORKERS:-16} sim/pickup/scripts/preprocess.sh "$d" "${d}_1s" preprocess_1s
   done ;;
 train)
   cd "${PHOTO_EVAL_TREE:-.}"  # trained with the code the procedural arm's own runs were (before the near-clip change)
+  export PYTHONPATH="$PWD"  # the shared environment would import vla_foundry from another checkout
   case $arm in
     procedural) data="${PC[0]}+${PC[1]}"; weights=0.4,0.6 ;;
     rooms) data="${ROOMS[0]}_1s+${ROOMS[1]}_1s"; weights=0.4,0.6 ;;
@@ -62,6 +64,7 @@ card)
   # evaluated with the code the pick-camera sets were drawn with (PHOTO_EVAL_TREE: 8607a76 with the room scenario
   # beside it), as their own runs are: the wrist camera's near clip changed after it
   cd "${PHOTO_EVAL_TREE:-.}"
+  export PYTHONPATH="$PWD"  # the shared environment would import vla_foundry from another checkout
   exp=experiments/pickup/$(run)
   ckpt=$(ls "$exp"/checkpoints/checkpoint_*.pt | sort -V | tail -1)
   for sc in plain lighting/test camera/test bench/test room/test; do
