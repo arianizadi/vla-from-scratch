@@ -222,7 +222,12 @@ def _worker(args):
         if (Path(out_dir) / "STOP").exists():  # asked to stop early: the episodes kept so far are written out
             break
         env.max_steps = budget
-        obs, start_yaw = env.reset(seed=seed, target_index=target_index), 0.0
+        try:
+            obs, start_yaw = env.reset(seed=seed, target_index=target_index), 0.0
+        except RuntimeError as e:  # a situation's layout with no shoot the arm can cut: an attempt that failed, not
+            # the end of the collection (one such layout among hundreds stopped every broad reach-situation collection)
+            results.append(dict(seed=seed, success=False, ending="no layout", reason=str(e)))
+            continue
         if clear:
             obs, start_yaw = clear_start(env, expert, seed)
         elif anywhere:
