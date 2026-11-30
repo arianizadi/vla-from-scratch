@@ -290,11 +290,12 @@ def main():
             world_size=cfg.distributed.world_size,
         )
         # one modality per validation dataset (the dataloader pairs them with the datasets by position, and the
-        # validation sets need not be as many as the training ones)
+        # validation sets need not be as many as the training ones); the params are frozen, hence object.__setattr__
         train_modality = cfg.data.dataset_modality
-        cfg.data.dataset_modality = [(train_modality or ["robotics"])[0]] * len(cfg.data.val_dataset_manifest)
+        val_modality = [(train_modality or ["robotics"])[0]] * len(cfg.data.val_dataset_manifest)
+        object.__setattr__(cfg.data, "dataset_modality", val_modality)
         val_dataloader = get_wds_dataloader(val_datastrings, val_num_samples_per_dataset, 0, cfg)
-        cfg.data.dataset_modality = train_modality
+        object.__setattr__(cfg.data, "dataset_modality", train_modality)
 
     # Main training loop
     while not done_training:
