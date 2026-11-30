@@ -3031,6 +3031,19 @@ MuJoCo draws it and path-traced at 16, 32 and 64 spp in one training look.
 Only the front camera: the stand-in's wrist camera sits inside its own housing, which MuJoCo's near plane and culling
 hide and a path tracer does not (it sees the inside of the housing); the private model's wrist camera is outside it.
 
+**The experiment, at equal frame counts.** The first 500 clean and the first 500 DART `pick_target` demonstrations
+(43,598 and 48,068 frames), each in three copies in every arm, so that every arm trains on the same trajectories and
+the same 275,000 frames: (a) **raster**, the three copies the pick-camera sets already hold (the plain one and two of
+lighting, camera, bench, `bench_random`); (b) **path-traced**, three path-traced copies (training HDRIs and
+materials); (c) **mixed**, half and half by frames: the plain rasterised copy of every demonstration, then one
+rasterised look and one path-traced copy for the even demonstrations and two path-traced copies for the odd ones
+(`compose.py`). The recipe is the pick-camera runs': 1 s memory, DART at 0.6 of each batch, the normalisation's scale
+floored at 0.05, 5M samples; frozen DINOv3 first (three seeds per arm), DINOv2 if GPUs allow. Evaluation of the final
+averaged weights: sim plain (100 episodes), the report card's held-out looks (`lighting/test`, `camera/test`,
+`bench/test`, 50 each), closed loop with path tracing in the loop in held-out HDRIs and materials (`pt_eval.py`, 50),
+and open-loop action error on 100 held-out demonstrations (sources 1900 to 1999) drawn rasterised plain and
+path-traced in held-out looks (`open_loop.py`).
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |
