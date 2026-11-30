@@ -3057,6 +3057,24 @@ training set frame by frame (the clean pick set: 349,000 images of both cameras)
 the training data of phase B come from the generated rooms, with the frame-by-frame repaints as the realism reference
 and the held-out test.
 
+**Wan2.2-Fun against SANA-Video 2.0 for the rooms** (room00's Qwen seed; GPU shared with the two phase B trainers).
+SANA-Video 2.0 5B has no camera control: its image-conditioned mode (the 50-step base; the 4-step student takes text
+only) was asked for each path in words ("the camera slowly orbits to the left around the workbench"). 33 frames at
+704 px: 49 frames ran out of memory at the LTX-2.3 VAE's decode beside the trainers, and the VAE's causal and
+chunked variants do not load LTX-2.3's weights. Each set of videos reconstructed as the rooms are (MapAnything,
+gsplat, held-out frames between the fitted ones):
+
+| Videos | s per video | held-out PSNR, dB | camera spread, m / turn, degrees | wrist pixels covered |
+|---|---|---|---|---|
+| Wan2.2-Fun, poses, 49 frames, 30 steps | 590 to 951 | 24.7 | 0.164 / 30.8 | 94% |
+| SANA 2.0, prompted, 33 frames, 20 steps | 162 to 252 | 27.1 | 0.035 / 1.3 | 87% |
+| SANA 2.0, prompted, 33 frames, 50 steps | 156 to 465 | 26.5 | 0.031 / 1.1 | 84% |
+
+SANA is 3 to 4 times faster per video, but asked in words it barely moves the camera (1 degree against Wan's 31), so
+its sharper videos hold almost no parallax and its rooms cover less in 3D; its higher held-out PSNR is that of a nearly
+still camera. The rooms keep Wan's pose-controlled paths; SANA-Video 2.5's camera and reference control, if its weights
+are released, is the next thing to try. Film: `vla-ar4-09-rooms-wan-vs-sana.mp4`.
+
 **Phase B, the design.** Three arms, the same trajectories and frame counts (each set holds 3 copies of every clean
 and every DART demonstration), DINOv3 frozen, DART 0.6 of the samples, 5M samples, the normalisation's scale floored
 at 0.05, the procedural sets' statistics for all: **procedural** (the pick-camera sets: a plain copy and two of
