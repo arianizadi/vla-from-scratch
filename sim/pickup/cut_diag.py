@@ -85,7 +85,7 @@ class Kinematics:
         self.env, self.data = env, mujoco.MjData(env.model)
 
     def tcp(self, q):
-        self.data.qpos[:7] = q[:7]
+        self.data.qpos[: self.env.nj] = q[: self.env.nj]
         mujoco.mj_kinematics(self.env.model, self.data)
         return self.data.site_xpos[self.env.tcp_id].copy()
 
@@ -174,7 +174,7 @@ def main():
                     (w[0] + lift, *w[1:]) if i >= expert.wp else w for i, w in enumerate(expert.waypoints)
                 ]
                 rec["shift_mm"] = round(1000 * dz, 1)
-            if driver == "expert" and args.mode == "handover" and in_reach and float(obs["state"][7]) > 0.3:
+            if driver == "expert" and args.mode == "handover" and in_reach and float(obs["state"][-1]) > 0.3:
                 dist = zone_distance(env, name)
                 if dist < args.handover_cm / 100:
                     driver, handed = "policy", name
@@ -185,7 +185,7 @@ def main():
                         **{k: v for k, v in cut_offset(env, name).items() if k == "across_mm"},
                     )
             goal = handed if driver == "policy" else (name if in_reach else None)
-            if goal is not None and goal not in env.cut and float(obs["state"][7]) > 0.3:
+            if goal is not None and goal not in env.cut and float(obs["state"][-1]) > 0.3:
                 dist = 1000 * zone_distance(env, goal)
                 for mm in CROSS_MM:
                     if dist < mm and (goal, mm) not in crossed:
@@ -222,8 +222,8 @@ def main():
             for n in env.active:  # the step at which the jaws were last commanded shut while open near a shoot
                 if (
                     n not in env.cut
-                    and action[7] < 0.5
-                    and float(obs["state"][7]) > 0.3
+                    and action[-1] < 0.5
+                    and float(obs["state"][-1]) > 0.3
                     and zone_distance(env, n) < 0.03
                 ):
                     close_at[n] = dict(step=env.steps, **cut_offset(env, n))
@@ -256,8 +256,8 @@ def main():
                 err = [1000 * float(np.linalg.norm(kin.tcp(pred[k]) - kin.tcp(cmd[t + k]))) for k in range(h)]
                 # where each would have the hand at the end of the executed part of the chunk, across the shoot
                 k = h - 1
-                close_pred = next((i for i in range(len(pred)) if pred[i][7] < 0.5), None)
-                close_exp = next((i for i in range(min(len(pred), len(cmd) - t)) if cmd[t + i][7] < 0.5), None)
+                close_pred = next((i for i in range(len(pred)) if pred[i][-1] < 0.5), None)
+                close_exp = next((i for i in range(min(len(pred), len(cmd) - t)) if cmd[t + i][-1] < 0.5), None)
                 rows.append(
                     dict(
                         step=t,

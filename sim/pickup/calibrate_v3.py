@@ -53,7 +53,7 @@ def episode(env, expert, seed, clearance, gate=False) -> dict:
     done, info = False, {}
     while not done:
         action = expert.act()
-        shut = float(action[7]) < SHUT
+        shut = float(action[-1]) < SHUT
         if gate and shut and run is None:
             rel = env.tcp_pos() - base
             run = dict(
@@ -62,7 +62,7 @@ def episode(env, expert, seed, clearance, gate=False) -> dict:
                 axis=float(np.linalg.norm(rel - up * (rel @ up))),
                 cut=None,
                 target=env.target,
-                jaws=float(env.state()[7]),  # how far open the jaws were when the command shut them
+                jaws=float(env.state()[-1]),  # how far open the jaws were when the command shut them
             )
         before = set(env.cut)
         _, done, info = env.step(action)

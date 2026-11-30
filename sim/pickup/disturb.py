@@ -44,7 +44,7 @@ class Disturbance:
             return self._drift(action)
         if self.kind == "none" or self.record is not None or not env.on_table(env.target):
             return False
-        closing = float(action[7]) < 0.5
+        closing = float(action[-1]) < 0.5
         if (self.kind == "reach" and env.steps < self.step) or (self.kind == "grasp" and not closing):
             return False
         old = env.object_pos(env.target)[:2]
@@ -64,7 +64,7 @@ class Disturbance:
 
     def _drift(self, action):
         env = self.env
-        if not env.on_table(env.target) or float(action[7]) < 0.5:
+        if not env.on_table(env.target) or float(action[-1]) < 0.5:
             return False  # lifted, or held: a stem in the gripper does not sway away
         old = env.object_pos(env.target)[:2]
         if self.record is None:

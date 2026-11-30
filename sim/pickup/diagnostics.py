@@ -23,7 +23,7 @@ class GraspProbe:
 
     def update(self, action):
         """Call with the action that is about to be executed."""
-        closed = float(action[7]) < 0.5
+        closed = float(action[-1]) < 0.5
         self.closes += int(closed and not self.was_closed)
         self.was_closed = closed
         if self.record is not None or not closed:

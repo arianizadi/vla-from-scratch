@@ -922,7 +922,7 @@ class SlowLevel:
         else:
             percept = self.truth(self.env, full=True) if self.scene == "full" else self.truth(self.env)
         state = None if obs is None else obs.get("state")  # the robot's own: seven joints and the jaws' opening
-        jaws = None if state is None else float(state[7])
+        jaws = None if state is None else float(state[-1])
         home = self.at_home(state) if self.v3 else None
         decision = self.supervisor.step(percept, int(self.env.steps), jaws=jaws, home=home)
         self._compare()
@@ -944,7 +944,7 @@ class SlowLevel:
             return None
         from .env import HOME_Q
 
-        return bool(np.max(np.abs(np.asarray(state[:7], dtype=float) - HOME_Q)) <= HOME_JOINTS)
+        return bool(np.max(np.abs(np.asarray(state[: len(HOME_Q)], dtype=float) - HOME_Q)) <= HOME_JOINTS)
 
     def jaws_place(self) -> tuple[float, bool]:
         """(the height on the stem the jaws are at, whether they are among the shoots), from the gripper's position
@@ -964,9 +964,9 @@ class SlowLevel:
         own, more than GATE_OPEN; open where it is not given)."""
         action = np.array(action, dtype=np.float32)
         height, among = self.jaws_place()
-        jaws_open = state is None or float(state[7]) > GATE_OPEN
-        command = self.supervisor.check_cut(float(action[7]), height, among and jaws_open, int(self.env.steps))
-        action[7] = command
+        jaws_open = state is None or float(state[-1]) > GATE_OPEN
+        command = self.supervisor.check_cut(float(action[-1]), height, among and jaws_open, int(self.env.steps))
+        action[-1] = command
         return action
 
     def situation(self) -> dict:
@@ -1172,7 +1172,7 @@ class Recovery:
             from .env import HOME_Q
 
             home = HOME_Q
-        start, home = np.asarray(self.env.data.qpos[:7], dtype=float), np.asarray(home, dtype=float)
+        start, home = np.asarray(self.env.data.qpos[: self.env.nj], dtype=float), np.asarray(home, dtype=float)
         steps = self._steps
         self.path = [
             np.append(start + (home - start) * (k + 1) / steps, JAWS_OPEN).astype(np.float32) for k in range(steps)
@@ -1251,7 +1251,7 @@ class HomeMove:
         """The last straight line in joint space, to the home joint angles."""
         from .env import HOME_Q
 
-        start, home = np.asarray(self.env.data.qpos[:7], dtype=float), np.asarray(HOME_Q, dtype=float)
+        start, home = np.asarray(self.env.data.qpos[: self.env.nj], dtype=float), np.asarray(HOME_Q, dtype=float)
         self.path = [
             np.append(start + (home - start) * (k + 1) / HOME_SETTLE, JAWS_OPEN).astype(np.float32)
             for k in range(HOME_SETTLE)

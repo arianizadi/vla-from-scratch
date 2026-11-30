@@ -57,7 +57,7 @@ def collect(args):
                 expert.waypoints = [
                     (w[0] + move, *w[1:]) if i >= expert.wp else w for i, w in enumerate(expert.waypoints)
                 ]
-            if live and in_reach and name in shifted and float(obs["state"][7]) > 0.3:
+            if live and in_reach and name in shifted and float(obs["state"][-1]) > 0.3:
                 dist = 1000 * zone_distance(env, name)
                 for mm in DISTANCES_MM:
                     if dist < mm and (name, mm) not in crossed:
