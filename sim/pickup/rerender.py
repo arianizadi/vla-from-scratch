@@ -32,6 +32,7 @@ that reads finer detail (--copies 1 --looks plain --image_size 448).
 """
 
 import argparse
+import os
 import json
 import multiprocessing as mp
 import time
@@ -77,9 +78,7 @@ class Replayer:
         self.expert = ScriptedExpert(self.env, seed=0)  # for random_start's inverse kinematics only
         self.looks: dict[str, PickupEnv] = {}
 
-    def trajectory(self, seed, states, actions):
-        """Replay; returns the simulator's state at every frame (what a look needs to draw it). Raises if a recorded
-        state is not reproduced exactly."""
+    def trajectory(self, seed, states, actions, noise=None, tail=0):
         env = self.env
         env.reset(seed=seed)
         if self.random_start:
@@ -89,7 +88,7 @@ class Replayer:
             if not np.array_equal(env.state(), states[t]):
                 raise RuntimeError(f"seed {seed}: the replay left the recorded states at frame {t}")
             frames.append(self.frame())
-            env.step(action)
+            env.step(noise.apply(action, env) if noise is not None and t < len(actions) - tail else action)
         return frames
 
     def frame(self):
@@ -215,7 +214,7 @@ class Replayer:
                 return True
         return False
 
-    def render(self, seed, scenario_seed, spec, frames):
+    def render(self, seed, scenario_seed, spec, frames, draw=True):
         """The frames in one look, or None if the look's objects are in the way of the trajectory."""
         look = self.look_env(spec)
         look.reset(seed=seed, scenario_seed=scenario_seed)
@@ -225,6 +224,8 @@ class Replayer:
                 self.draw(look, frame)
                 if self.touched(look):
                     return None, variation
+        if not draw:  # (--resume: the copy is already written)
+            return {}, variation
         images = {c: [] for c in CAMERAS}
         for frame in frames:
             self.draw(look, frame)
@@ -267,33 +268,47 @@ def recorded_columns(path):
     return pq.read_table(path, columns=[n for n in names if n not in CAMERAS and n not in INDEX_COLUMNS])
 
 
+# --resume (RERENDER_RESUME=1, inherited by the workers): a copy a stopped run already wrote to tmp/ is kept; its look
+# and scenario are drawn again (and checked clear of the trajectory) without rendering
+RESUME = os.environ.get("RERENDER_RESUME") == "1"
+
+
+def _complete(path):
+    try:
+        return path.exists() and pq.read_metadata(path).num_rows > 0
+    except Exception:  # cut short when the run was stopped: drawn again
+        return False
+
+
 def _render_copies(index, entry, seed, frames, table, out, copies, looks):
     results = []
     for k in range(copies):
         images = None
+        path = Path(out) / "tmp" / f"src{index:06d}_copy{k}.parquet"
+        done = RESUME and _complete(path)
         for shift in range(len(looks)):
             spec = looks[(index + k + shift) % len(looks)]
             for attempt in range(RETRIES):
                 scenario_seed = 10_000_000 + 1_000 * seed + 100 * k + attempt
-                images, variation = _REPLAYER.render(seed, scenario_seed, spec, frames)
+                images, variation = _REPLAYER.render(seed, scenario_seed, spec, frames, draw=not done)
                 if images is not None:
                     break
             if images is not None:
                 break
         if images is None:
             raise RuntimeError(f"seed {seed}: no look could be drawn clear of the trajectory")
-        path = Path(out) / "tmp" / f"src{index:06d}_copy{k}.parquet"
-        pq.write_table(
-            pa.table(
-                {
-                    **{c: pa.array([{"bytes": b, "path": None} for b in images[c]]) for c in CAMERAS},
-                    # the recorded columns themselves, bit-identical: state, action, and a reasoning task's notes or a
-                    # situation's sub-goals
-                    **{name: table[name] for name in table.column_names},
-                }
-            ),
-            path,
-        )
+        if not done:
+            pq.write_table(
+                pa.table(
+                    {
+                        **{c: pa.array([{"bytes": b, "path": None} for b in images[c]]) for c in CAMERAS},
+                        # the recorded columns themselves, bit-identical: state, action, and a reasoning task's notes or a
+                        # situation's sub-goals
+                        **{name: table[name] for name in table.column_names},
+                    }
+                ),
+                path,
+            )
         results.append(
             dict(
                 seed=seed,
@@ -332,6 +347,31 @@ def _chunk_job(args):
     return results
 
 
+def _actions_job(args):
+    from .collect import ActionNoise
+
+    src, out, info, entries, copies, looks, image_size = args
+    global _REPLAYER
+    _REPLAYER = Replayer(info, image_size)
+    sigma, quiet = float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100
+    tail = int(info.get("tail_steps", 0))
+    results = []
+    for entry in entries:
+        index, seed = entry["episode_index"], entry["seed"]
+        path = Path(src) / "data" / "chunk-000" / f"episode_{index:06d}.parquet"
+        table = recorded_columns(path)
+        states = np.array(table["state"].to_pylist(), dtype=np.float32)
+        actions = np.array(table["action"].to_pylist(), dtype=np.float32)
+        noise = ActionNoise(seed, sigma, quiet) if sigma > 0 else None
+        try:
+            frames = _REPLAYER.trajectory(seed, states, actions, noise=noise, tail=tail)
+        except RuntimeError as e:  # an episode that does not reproduce: left out of the copies, counted
+            results.append(dict(skipped=seed, reason=str(e)))
+            continue
+        results += _render_copies(index, entry, seed, frames, table, out, copies, looks)
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True, help="a dataset written by collect.py")
@@ -341,6 +381,7 @@ def main():
     ap.add_argument("--include_source", action="store_true", help="the source episodes come first, unchanged")
     ap.add_argument("--episodes", type=int, default=None, help="only the first N source episodes (for checks)")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--from_actions", action="store_true")
     ap.add_argument(
         "--collect_workers",
         type=int,
@@ -359,7 +400,14 @@ def main():
         default=224,
         help="render the looks at this many pixels (square); with --looks plain, the plain scene at a new size",
     )
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="keep the copies a stopped run already wrote to OUT/tmp (drawing again only what is missing)",
+    )
     args = ap.parse_args()
+    if args.resume:
+        os.environ["RERENDER_RESUME"] = "1"  # read by the workers (spawned) when they import this module
     if args.include_source and args.image_size != 224:
         ap.error("--include_source keeps the source's 224-pixel images: it cannot be mixed with another --image_size")
 
@@ -374,18 +422,31 @@ def main():
     t0 = time.time()
     by_seed = {e["seed"]: e for e in entries}
     first = args.collect_seed if args.collect_seed is not None else int(info.get("seed") or 0)
-    chunks = collection_rounds(all_entries, info, args.collect_workers, first)
-    jobs = [
-        (str(src), str(out), info, w, seeds, by_seed, args.copies, args.looks, args.image_size) for w, seeds in chunks
-    ]
+    job = _chunk_job
+    if args.from_actions:
+        job = _actions_job
+        jobs = [
+            (str(src), str(out), info, entries[i :: args.workers * 4], args.copies, args.looks, args.image_size)
+            for i in range(min(len(entries), args.workers * 4))
+        ]
+    else:
+        chunks = collection_rounds(all_entries, info, args.collect_workers, first)
+        jobs = [
+            (str(src), str(out), info, w, seeds, by_seed, args.copies, args.looks, args.image_size) for w, seeds in chunks
+        ]
     if args.episodes:  # a check on part of the dataset: only the chunks that hold the episodes asked for
         jobs = [j for j in jobs if any(s in by_seed for s in j[4])]
     new = []
     with mp.get_context("spawn").Pool(args.workers) as pool:
-        for i, res in enumerate(pool.imap_unordered(_chunk_job, jobs)):
+        for i, res in enumerate(pool.imap_unordered(job, jobs)):
             new.extend(res)
             print(f"[rerender] {i + 1}/{len(jobs)} chunks, {len(new)} copies, {time.time() - t0:.0f}s", flush=True)
-    if len(new) != args.copies * len(entries):  # e.g. the rounds started from the wrong seed: nothing matched
+    skipped = [r for r in new if "skipped" in r]
+    new = [r for r in new if "skipped" not in r]
+    if skipped:
+        print(f"[rerender] {len(skipped)} episodes did not reproduce and have no copies: {[r['skipped'] for r in skipped]}")
+        (out / "meta" / "skipped.json").write_text(json.dumps(skipped, indent=1))
+    if len(new) != args.copies * (len(entries) - len(skipped)):  # e.g. the rounds started from the wrong seed: nothing matched
         raise RuntimeError(
             f"{len(new)} copies drawn for {len(entries)} episodes x {args.copies}: wrong --collect_seed?"
         )
