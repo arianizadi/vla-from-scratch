@@ -1621,10 +1621,19 @@ class PickupEnv:
             if s.applied:
                 obs = {cam: s.image(self, cam, img) for cam, img in obs.items()}
         obs["state"] = self.state()
+        if getattr(self, "points_enabled", False):  # depth-lifted patches (depth.py), for a policy with 4D positions
+            if getattr(self, "_patch_points", None) is None:
+                from .depth import PatchPoints
+
+                self._patch_points = PatchPoints(self.model, self.image_size)
+            for cam in self.camera_names:
+                obs[f"points_{cam}"] = self._patch_points(self.data, cam).reshape(-1)
         return obs
 
     def close(self):
         self.renderer.close()
+        if getattr(self, "_patch_points", None) is not None:
+            self._patch_points.close()
 
 
 def grip_error(env, name) -> dict:

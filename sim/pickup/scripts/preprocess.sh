@@ -8,7 +8,8 @@
 # PICKUP_WORKERS sets the number of preprocessing CPUs (default 8); PICKUP_CAMERAS the cameras kept (default
 # "['front', 'wrist']"; a twins dataset adds front_twin and wrist_twin); PICKUP_OBS_KEYS and PICKUP_ACTION_KEYS the
 # low-dimensional columns (default "['state']" and "['action']"; a counterfactual pairs dataset adds state_cf and
-# action_cf, and front_cf, wrist_cf to the cameras). Environment: see _common.sh.
+# action_cf, and front_cf, wrist_cf to the cameras); PICKUP_ALIGNED_KEYS columns kept at the images' time steps (a
+# dataset with depth-lifted patches: "['points_front', 'points_wrist']", add_points.py). Environment: see _common.sh.
 set -euo pipefail
 collection=${1:?collection}; name=${2:-$1}; config=${3:-preprocess}
 . "$(dirname "$0")/_common.sh"
@@ -22,6 +23,7 @@ rm -rf "data/preprocessed/$name"
   --camera_names "${PICKUP_CAMERAS:-['front', 'wrist']}" \
   --observation_keys "${PICKUP_OBS_KEYS:-['state']}" \
   --action_keys "${PICKUP_ACTION_KEYS:-['action']}" \
+  ${PICKUP_ALIGNED_KEYS:+--image_aligned_keys "$PICKUP_ALIGNED_KEYS"} \
   --samples_per_shard 256 \
   --ray_num_cpus "$workers" \
   --ray_address local \

@@ -169,14 +169,17 @@ def infer_request(
     if images_from is not None:
         shown = FrameHistory(images_from[0], history.offsets)
         shown.push(images_from[1])
-    images = {}
+    images, points = {}, {}
     for k in history.offsets:
         frame = shown.at(k)
         for cam in PickupEnv.camera_names:
             images[f"{cam}_t{k}"] = _jpeg(frame[cam])
+            if f"points_{cam}" in history.at(k):  # depth-lifted patches (env.points_enabled), with the true frame's
+                points[f"{cam}_t{k}"] = np.asarray(history.at(k)[f"points_{cam}"]).tolist()
     return dict(
         cmd="infer",
         images=images,
+        **({"points": points} if points else {}),
         state=[prev_obs["state"].tolist(), obs["state"].tolist()],
         prev_action=np.asarray(prev_action).tolist(),
         instruction=instruction,
@@ -844,6 +847,7 @@ def main():
         check_server(server_info, args.port, args.expect_run, args.expect_number, args.expect_weights)
     # How far back the policy's images reach (t-1 and t unless its config takes older frames).
     offsets = image_offsets(server_info.get("image_names", [])) if conn is not None else [-1, 0]
+    env.points_enabled = bool(server_info.get("points"))  # a policy with 4D positions: depth-lifted patches too
     rta = conn is not None and bool(server_info.get("reasons"))  # the served policy writes notes itself
     if args.reason_check:
         assert rta and env.reason, "--reason_check needs a server that writes notes and a reasoning task"

@@ -1,0 +1,115 @@
+"""Depth-lifted patches (depth.py) added to a paired dataset that rerender.py wrote, every look of every episode, the
+images left exactly as they are: the same demonstrations, in the same looks, now with each patch's 3D point, for the
+policy with 4D positions (vla_foundry/models/rope4d.py). A run on the new dataset and one on the old see the same
+pixels, so the old runs are the baseline.
+
+The collection is run again as rerender.py runs it (the same rounds of seeds and workers, its DART noise drawn again,
+every state and action checked against the recorded episode bit for bit; this needs the code the collection was made
+with), and each frame is drawn in the look of each copy (the plain scene for the source episode) with the copy's own
+scenario seed, so that a moved camera is where it was when the copy's images were drawn; the points come from that
+scene's depth and camera. Columns added per frame: points_front and points_wrist, depth.GRID^2 x (x, y, z, valid).
+
+  python -m sim.pickup.add_points --paired data/lerobot/<collection>_paired --collect_workers 48 \\
+      --out data/lerobot/<collection>_paired_pts --workers 32
+"""
+
+import argparse
+import json
+import multiprocessing as mp
+import shutil
+import time
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from .depth import GRID, PatchPoints
+from .rerender import PLAIN, Replayer, collection_rounds
+
+CAMERAS = ("front", "wrist")
+
+
+def _job(args):
+    paired, out, info, worker, seeds, by_seed = args
+    replayer = Replayer(info)
+    lifters = {}
+    noise = (float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100)
+    run = replayer.collect_chunk(worker, seeds, int(info.get("tail_steps", 0)), int(info.get("hold_steps") or 0), noise)
+    done = []
+    for seed, states, actions, frames in run:
+        if seed not in by_seed:
+            continue  # a success past the dataset's last episode
+        for e in by_seed[seed]:
+            path = Path(paired) / "data" / "chunk-000" / f"episode_{e['episode_index']:06d}.parquet"
+            table = pq.read_table(path)
+            rec_s = np.array(table["state"].to_pylist(), dtype=np.float32)
+            rec_a = np.array(table["action"].to_pylist(), dtype=np.float32)
+            if not (np.array_equal(states, rec_s) and np.array_equal(actions.astype(np.float32), rec_a)):
+                raise RuntimeError(f"seed {seed}: the re-run collection does not reproduce episode {e['episode_index']}")
+            spec = PLAIN if e.get("look", "source") == "source" else e["look"]
+            look = replayer.look_env(spec)
+            look.reset(seed=seed, scenario_seed=e.get("scenario_seed"))
+            if spec not in lifters:
+                lifters[spec] = PatchPoints(look.model, look.image_size)
+            points = {c: [] for c in CAMERAS}
+            for frame in frames:
+                replayer.draw(look, frame)
+                for c in CAMERAS:
+                    points[c].append(lifters[spec](look.data, c).reshape(-1))
+            for c in CAMERAS:
+                table = table.append_column(
+                    f"points_{c}", pa.array([p.tolist() for p in points[c]], type=pa.list_(pa.float32()))
+                )
+            pq.write_table(table, Path(out) / "data" / "chunk-000" / path.name)
+            done.append(e["episode_index"])
+    return done
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--paired", required=True, help="a dataset rerender.py wrote (--include_source)")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--collect_workers", type=int, required=True, help="the --workers the collection was made with")
+    ap.add_argument("--collect_seed", type=int, default=None)
+    ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument("--check", type=int, default=0, help="only the first N chunks of seeds, written but not finished")
+    args = ap.parse_args()
+    paired, out = Path(args.paired), Path(args.out)
+    info = json.loads((paired / "meta" / "info.json").read_text())
+    assert info.get("rerender", {}).get("source_included"), "a paired dataset with its source episodes (--include_source)"
+    assert info.get("rerender", {}).get("image_size", 224) == 224
+    episodes = [json.loads(line) for line in (paired / "meta" / "episodes.jsonl").read_text().splitlines()]
+    by_seed = {}
+    for e in episodes:
+        by_seed.setdefault(e["seed"], []).append(e)
+    sources = [e for e in episodes if e.get("look", "source") == "source"]
+    first = args.collect_seed if args.collect_seed is not None else int(info.get("seed") or 0)
+    chunks = collection_rounds(sources, info, args.collect_workers, first)
+    (out / "data" / "chunk-000").mkdir(parents=True, exist_ok=True)
+    (out / "meta").mkdir(exist_ok=True)
+    t0, written = time.time(), []
+    jobs = [(str(paired), str(out), info, w, seeds, by_seed) for w, seeds in chunks]
+    if args.check:
+        jobs = jobs[: args.check]
+    with mp.get_context("spawn").Pool(args.workers) as pool:
+        for i, res in enumerate(pool.imap_unordered(_job, jobs)):
+            written += res
+            print(f"[add_points] {i + 1}/{len(jobs)} chunks, {len(written)} episodes, {time.time() - t0:.0f}s", flush=True)
+    if args.check:
+        print(f"[add_points] check: {len(written)} episodes reproduced and written, {time.time() - t0:.0f}s")
+        return
+    if sorted(written) != sorted(e["episode_index"] for e in episodes):
+        raise RuntimeError(f"{len(written)} of {len(episodes)} episodes written: wrong --collect_workers or seed?")
+    for name in ("episodes.jsonl", "tasks.jsonl"):
+        shutil.copy(paired / "meta" / name, out / "meta" / name)
+    features = dict(info.get("features", {}))
+    features.update({f"points_{c}": dict(dtype="float32", shape=[GRID * GRID * 4]) for c in CAMERAS})
+    meta = dict(info, features=features, points=dict(source=paired.name, grid=GRID, cameras=list(CAMERAS),
+                                                       layout="x, y, z (robot base frame, metres), valid"))  # fmt: skip
+    (out / "meta" / "info.json").write_text(json.dumps(meta, indent=2))
+    print(f"[add_points] wrote {len(written)} episodes with points to {out} ({time.time() - t0:.0f}s)")
+
+
+if __name__ == "__main__":
+    main()

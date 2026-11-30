@@ -1,0 +1,81 @@
+# dp_dinov2_lang_frames_1s.yaml with depth-lifted image tokens and 4D rotary positions (vla_foundry/models/rope4d.py;
+# after "An Empirical Study on What Matters for Viewpoint-Generalizable Policies in Visual Imitation Learning", arXiv
+# 2609.32762): the frozen DINOv2 patch tokens kept, each placed at the 3D point its patch sees in the robot's base frame
+# (sim/pickup/depth.py: rendered depth and the cameras' calibration), the proprioception and action tokens at the
+# gripper's place by forward kinematics of the joint state and of the noised action chunk, every token's time; the
+# action transformer's attention rotated by (x, y, z, t) instead of the sequence order. Trained with holes in the depth
+# from the start, about a sixth of each image (rope4d.depth_holes), as real depth has them.
+#
+# Needs a dataset with points (sim/pickup/add_points.py, preprocessed with PICKUP_ALIGNED_KEYS) and the arm's chain:
+#   python -m sim.pickup.kinematics --out <dir>/geometry.json
+#   train.sh dp_dinov2_lang_frames_1s_rope4d <data> <run> <samples> --model.geometry_path <dir>/geometry.json
+save_path: experiments/pickup
+wandb: false
+db_logging: false
+ema:
+  enabled: true
+
+model:
+  <<: !include ../../../vla_foundry/config_presets/models/diffusion_policy.yaml
+  vision_language_backbone:
+    type: vit_backbone
+    img_size: 224
+    patch_size: 16
+    hidden_dim: 256
+    inter_dim: 1024
+    n_heads: 4
+    n_layers: 6
+    text_tokens: 32
+    text_vocab_size: 49280
+    frozen_tower: facebook/dinov2-with-registers-base
+  transformer:
+    type: transformer
+    hidden_dim: 256
+    n_heads: 4
+    n_layers: 6
+    max_seq_len: 2048
+    is_causal: false
+    positional_embedding_type: rope4d
+    rope4d_spatial_scale: 400.0
+    rope4d_time_scale: 1.0
+    rope4d_base: 200.0
+  geometry_joints: 6
+  depth_hole_fraction: 0.1667
+
+data:
+  <<: !include ../../../vla_foundry/config_presets/data/diffusion_policy.yaml
+  processor: simple_vlm
+  processor_kwargs: {}
+  image_size: 224
+  img_num_tokens: 1
+  seq_len: 64
+  dataset_modality:
+    - robotics
+  dataset_weighting:
+    - 1.0
+  camera_names:
+    - front
+    - wrist
+  image_indices:
+    - -20
+    - 0
+  lowdim_past_timesteps: 0
+  action_fields:
+    - action
+  proprioception_fields:
+    - state
+  point_fields:
+    - points_front
+    - points_wrist
+  language_instruction_types:
+    - original
+  num_workers: 8
+  prefetch_factor: 4
+
+distributed:
+  fsdp: false
+
+hparams:
+  <<: !include ../../../vla_foundry/config_presets/hparams/diffusion_policy.yaml
+  per_gpu_batch_size: 64
+  global_batch_size: 64

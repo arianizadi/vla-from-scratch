@@ -7,6 +7,7 @@
 #   PICKUP_WEIGHTS=raw|ema           trained or averaged weights of a run trained with EMA (default: EMA)
 #   PICKUP_OUT=<dir>                 where results.json and the videos go
 #   PICKUP_PORT=<port>               socket port (default: a free one, so evaluations can run side by side)
+#   PICKUP_SERVER_ARGS="<args>"      extra policy_server.py arguments (e.g. --depth_holes 0.17)
 # The client refuses to run unless the server reports the checkpoint this evaluation asked for.
 # Environment and GPU selection: see _common.sh.
 set -euo pipefail
@@ -25,7 +26,7 @@ if [ -n "${PICKUP_WEIGHTS:-}" ]; then expect+=(--expect_weights "$PICKUP_WEIGHTS
 : > "$out/policy_server.log"
 "${foundry_python[@]}" -m sim.pickup.policy_server --checkpoint_dir "$exp" --port "$port" \
   ${PICKUP_CHECKPOINT:+--checkpoint "$PICKUP_CHECKPOINT"} ${PICKUP_WEIGHTS:+--weights "$PICKUP_WEIGHTS"} \
-  </dev/null >"$out/policy_server.log" 2>&1 &
+  ${PICKUP_SERVER_ARGS:-} </dev/null >"$out/policy_server.log" 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 # Wait until the server has loaded its checkpoint. If it exits first (port taken, bad checkpoint), stop.

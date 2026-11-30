@@ -84,6 +84,11 @@ class Policy:
         self.autocast = get_autocast(self.cfg.hparams.precision)
         self.reasons = self.cfg.model.type == "reason_then_act"  # writes notes (see the module's docstring)
         self.acts = not self.reasons or self.cfg.model.action_loss_weight > 0
+        # a policy with 4D positions (model.geometry_path): its forward kinematics undo the data's normalisation, and
+        # every request carries the depth-lifted patches of its images (data.point_fields)
+        self.point_fields = list(getattr(data, "point_fields", []) or [])
+        if getattr(self.model, "fk", None) is not None:
+            self.model.set_geometry_normalization(self.processor.normalizer, self.action_field, self.state_field)
 
     def _decode(self, images: dict) -> dict:
         return {name: fast_image_decoder(f"{name}.jpg", images[name]) for name in self.image_names}
@@ -132,8 +137,10 @@ class Policy:
         note_held=None,
         note_now=None,
         see=None,
+        points=None,
     ):
-        """images: {"<camera>_t<idx>": jpeg bytes}; state: [past+1, D]; prev_action: [D] last executed command.
+        """images: {"<camera>_t<idx>": jpeg bytes}; state: [past+1, D]; prev_action: [D] last executed command;
+        points: {"<camera>_t<idx>": the image's depth-lifted patches} for a policy with 4D positions.
 
         noise_seed: seed of the noise the sampler starts from. None draws fresh noise for every chunk.
         Sending the same seed with every query of an episode starts every chunk from the same noise, so
@@ -155,10 +162,18 @@ class Policy:
         action_seq = np.zeros((self.total, prev_action.shape[-1]), dtype=np.float32)
         action_seq[: self.past] = prev_action
         state_seq = np.concatenate([state, np.repeat(state[-1:], self.total - len(state), axis=0)])
+        lowdim = {self.action_field: action_seq, self.state_field: state_seq}
+        if self.point_fields:  # points_<camera>: one row per image index, as the shards hold them
+            if not points:
+                raise ValueError("this policy reads depth-lifted patches: the request carries none (env.points_enabled)")
+            indices = self.cfg.data.image_indices
+            for key in self.point_fields:
+                cam = key.removeprefix("points_")
+                lowdim[key] = np.asarray([points[f"{cam}_t{i}"] for i in indices], dtype=np.float32)
         batch = {
             "images": [self._decode(images)],
             "language_instruction": [instruction],
-            "lowdim": [{self.action_field: action_seq, self.state_field: state_seq}],
+            "lowdim": [lowdim],
         }
         if self.reasons:
             batch["notes"] = [(note_held or "", note_now)]
@@ -187,12 +202,20 @@ def main():
     ap.add_argument("--port", type=int, default=6200)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--weights", default="auto", choices=["auto", "ema", "raw"])
+    ap.add_argument(
+        "--depth_holes",
+        type=float,
+        default=0.0,
+        help="a policy with 4D positions: this share of each image's patches made holes at every query (a robustness "
+        "test of the depth; rope4d.depth_holes)",
+    )
     args = ap.parse_args()
 
     # Bind before loading the model: if the port is taken this fails at once, instead of after the
     # client has already connected to whoever holds the port.
     with Listener(("127.0.0.1", args.port), authkey=AUTHKEY) as listener:
         policy = Policy(args.checkpoint_dir, args.checkpoint, args.device, args.weights)
+        policy.model.eval_hole_fraction = args.depth_holes
         n_params = sum(p.numel() for p in policy.model.parameters())
         print(f"[policy_server] loaded {policy.checkpoint_path} ({n_params / 1e6:.1f}M params)", flush=True)
         print(f"[policy_server] listening on 127.0.0.1:{args.port}", flush=True)
@@ -216,6 +239,7 @@ def main():
                                 future=policy.future,
                                 reasons=policy.reasons,
                                 acts=policy.acts,
+                                points=bool(policy.point_fields),
                             )
                         )
                         continue
@@ -236,6 +260,7 @@ def main():
                         msg.get("note_held"),
                         msg.get("note_now"),
                         msg.get("see"),
+                        msg.get("points"),
                     )
                     if policy.device.type == "cuda":
                         torch.cuda.synchronize()
