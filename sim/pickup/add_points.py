@@ -113,7 +113,7 @@ def main():
     sources = [e for e in episodes if e.get("look", "source") == "source"]
     if args.from_actions:
         assert info.get("park_reset") and not info.get("hold_steps"), "--from_actions needs a --park_reset collection"
-        seeds = sorted(e["seed"] for e in sources)
+        seeds = sorted(by_seed)  # every seed of the set (a pick-camera set has no source episodes)
         chunks = [(None, seeds[i :: args.workers * 4]) for i in range(min(len(seeds), args.workers * 4))]
     else:
         assert sources, "re-running the collection needs the source episodes (--include_source), or --from_actions"
