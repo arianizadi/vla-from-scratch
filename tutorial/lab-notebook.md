@@ -2726,9 +2726,55 @@ shoot with both pads, so the Panda's `prune` expert fails the new rule (0 of 16)
 **The scripted expert on the AR4** (`expert_check.py`, random starts, settling on, layouts from seed 0, the private
 model; Wilson 95% intervals):
 
-EXPERT
+| Task, situation | Solved | Failures | Grips | Grip error, mm: in all; height across the shoot (median / 90th percentile) |
+|---|---|---|---|---|
+| `pick_cube` | 192/200 (92-98%) | out of time 8 | | |
+| `pick_target` | 185/200 (88-95%) | out of time 15 | | |
+| `prune_one` | 192/200 (92-98%) | out of time 4, flower touched 3, main stem pushed 1 | 192 | 2.6 / 6.8; 0.3 / 0.4 |
+| `prune` | 87/96 (83-95%) | out of time 6, flower touched 3 | 224 | 3.3 / 6.8; 0.3 / 0.5 |
+| `prune`, the faster IK (seeds 2,000+) | 41/48 (73-93%) | out of time 3, main stem pushed 2, flower touched 2 | | |
 
-PIPELINE
+The error "in all" is mostly along the shoot (the expert draws its grip point 31 to 39 mm out, the intended point is
+35): across the shoot, where a grip succeeds or not, it is under half a millimetre. Every joint stayed at or under
+1.2 rad/s. The full-3D-reach situations (`locked`, `heights`, `pitched`, `blocked`, `height_named`), `prune_turn`,
+`prune_named` and `grasp_stem` at 200 episodes each were started twice and stopped twice to give the collections the
+CPUs; they are not measured yet. The data below were collected with this expert (commit `087129c`); a collection
+replays bit for bit only with the code that made it (`rerender.py` says so; frozen worktrees per collection).
+
+**Recipe change: every approach the arm can make.** On the user's request the data and the tests must cover the
+AR4's full range of grip approaches, not the one wrist pose the planner tries first. (1) Every grip and every close of
+the jaws is binned (`env.approach`): by the angle of the tool's axis from straight down (top under 20 degrees,
+tilted 20 to 70, side 70 to 110, below over 110), by the wrist's branch (joint 5's sign) and by the jaws' roll about
+the tool's axis (45-degree bins); `expert_check.py` and `eval.py` report success and grip error per bin. (2)
+`ScriptedExpert(diverse=True)` (`collect.py --diverse_approach`): a grip takes the planner's candidates (level from
+either side, from above or below, leaning along the shoot, the wrist either way round) in a random order and makes the
+first with a way in; a pick draws the hand's tilt (up to 50 degrees about the jaws' closing axis), its yaw among the
+object's symmetric grasps and the wrist's branch, and takes the first it can reach clear of the table and the other
+objects, checked as it will move. (3) Two pick situations force it (`scenarios_pick.py`): `raised` (P1: the target on
+a pedestal 4 to 12 cm high) and `blocked_top` (P2: a plate 3.5 to 6 cm above the target). (4) The next collections
+(`prune`, the reach situations, the picks when they are regenerated) use it; the pick runs below are the narrow-approach
+baseline. First measurement, `pick_target` diverse, 48 layouts: 41 solved (73-93%); the last close before the lift was
+top-down in 39 and tilted in 2, the wrist on one branch in 40, the roll spread over 0, 45, 90 and 135 degrees (3, 25,
+12, 1). Most tilted draws are refused: tilted toward the wrist camera's side, its bracket meets the table; the arm's
+reach for a broad pick on the table is narrower than the planner's candidates suggest.
+
+
+**The pipeline on the AR4** (2026-11-29/30, machine B, all ten GPUs). `pick_target`: 2000 clean demonstrations
+(seeds from 0, 2200 attempted, 174,315 frames, 156 s with 64 processes) and 2000 DART ones (0.02 rad, seeds from
+400,000, 3252 attempted, 189,706 frames, 347 s), each re-rendered in paired looks (lighting, camera, bench,
+`bench_random`: 2 copies plus the source, 6000 episodes, 7 and 9 minutes) and in lighting only (for the run without the
+camera and bench moves), 1 s shards of 17 to 23 GB each (4 to 6 minutes). `prune_one` and `prune`: 2000 clean and 2000
+DART demonstrations each, collected (80 processes for `prune`, about 30 demonstrations a minute each), then
+re-rendered (lighting, camera, bench, distractors, `bench_random`; and lighting with distractors only).
+
+The smoke run (`dp_dinov2_lang_frames_1s_ar4_pick_target_smoke_1m`: frozen DINOv2, the paired clean demonstrations,
+1M samples, 320 samples/s while the machine was loaded): training and serving agree (open-loop on training windows,
+the first action off by 4 to 11 mrad per joint, against 15 to 103 for repeating the last action); closed loop at 0.33M
+samples 0 of 50. **Episodes must start as the demonstrations do**: from the home pose, which points the arm to the side
+(joint 1 at -95 degrees), the policy closed 339 mm from the object in every episode; every evaluation of the AR4 now
+starts from a random pose in front (`--random_start`), as the demonstrations do. On the real arm the policy should be
+handed the arm at such a pose, not at home (or the data must include starts from home).
+
 
 ## Throughput
 

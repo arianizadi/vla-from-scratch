@@ -55,6 +55,12 @@ held-out half of each visual situation in brackets [S8-rob]:
 | the same, seed 44 | 63 | 74 (65) | 58 (42) | 36 (17) | 62 (64) | 73 | 57 | 39 |
 | **frozen DINOv3-B/16, paired demonstrations**, seed 42 | 91 | 78 (72) | 67 (58) | 52 (28) | 86 (85) | 91 | 83 | 50 |
 
+**On the AR4** (section 8) the table above is being measured again: `pick_target` (DINOv2 and DINOv3, seeds 42 to 44,
+paired looks with and without the camera and bench copies, with and without DART data, 5M samples) and `prune` with
+grips (the same matrix at 20M) [AR4]. Two changes to the recipe come with the arm: DART demonstrations are in the data
+from the start (0.6 of each batch, as [DART8K] found), and the expert takes every approach the arm can make (section 8);
+evaluations start from a random pose in front of the robot, as the demonstrations do.
+
 Config `sim/pickup/configs/dp_dinov2_lang_frames_1s.yaml` (or `dp_dinov3_lang_frames_1s.yaml`); recipe in section
 3.1, pipeline in section 4, all of it in one command with [`sim/pickup/scripts/pipeline.sh`](../sim/pickup/scripts/pipeline.sh).
 
@@ -584,6 +590,7 @@ The table is what had to change, in the order it was found; everything else carr
 | Joint speed | the real controller caps joint speed; the expert keeps every joint under 1.2 rad/s, and the planner simulates the same cap; turns are joint-space moves (a straight line through the joints), the approach a straight line [AR4] | `arm.JOINT_SPEED`, `JOINT_MOVE` |
 | The scene | scaled by 0.7 to 0.9 the AR4 found a way in to almost no shoot (0 grips in 32 `prune` episodes): the plant was sized for a hand as large as the AR4's with its camera. The scene keeps its size and moves 10 cm toward the robot; the objects to pick are scaled by 0.45 to fit the 28 mm jaws [AR4] | `env.SHIFT`, `env.OBJECT_SCALE` |
 | The test | grips, not cuts: the gripper commanded shut on the target, the target between the jaws inside its grip zone, both pads touching it, for 3 steps; every grip records its error from the intended point in mm. A shoot gripped is pinched off, so pruning still shows its progress [AR4] | `env._segment_held`, `env.grip_error` |
+| Every approach | the expert samples among every grip orientation the arm reaches (top, tilted, side, below; the wrist either way; the jaws' roll), and reports and evaluations count success per approach bin; two pick situations force tilted and side approaches (`raised`, `blocked_top`) [AR4] | `env.approach`, `ScriptedExpert(diverse=True)`, `scenarios_pick.py` |
 | The expert | grips planned by the arm's planner with its real shapes (from where the hand is, else from the canonical start), any shoot it has a way in to taken first, the plate turned 30 to 60 degrees when no way in exists, a waypoint not reached in 150 steps planned again; episodes half as long again [AR4] | `expert.py` |
 
 **Carries over unchanged**: the data recipe (random starts, tail of 10, DART-style noise, the 1 s frame), paired
