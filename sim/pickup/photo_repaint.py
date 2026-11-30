@@ -147,10 +147,12 @@ def edit_prompt(meta, cam, control, bank):
     extra = " The second image is the first one's depth map." if control == "rgb_depth" else ""
     behind = f"{room}" + (f", with {clutter} far in the background" if clutter else "")
     if meta.get("empty"):  # photo_rooms.py's seed: the bench alone, seen by the front camera
+        # (no clutter named: told of tools "far in the background", Qwen laid red screwdrivers on the bench, beside
+        # where a red cube is picked)
         return (
-            f"Make this image look like a real photograph of an empty workbench: {surface}, in {behind}, {light}. "
-            f"Keep the camera and the bench's edges exactly where they are; nothing on the bench top. Photographic, "
-            f"natural camera noise, real shadows."
+            f"Make this image look like a real photograph of a large empty workbench that fills the view: {surface}, "
+            f"in {room}, {light}. The bench's edges stay exactly where they are in this image. The bench top is bare: "
+            f"no tools, no objects, nothing on it. Photographic, natural camera noise, real shadows."
         )
     if cam == "wrist":
         return (

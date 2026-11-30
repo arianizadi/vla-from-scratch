@@ -77,7 +77,7 @@ def _rot(axis, angle):
     return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * K @ K
 
 
-def paths(cam_T, aim, fovy_deg, frames=49, yaw_deg=35.0, push=0.55, drop_deg=25.0):
+def paths(cam_T, aim, fovy_deg, frames=49, yaw_deg=35.0, push=0.7, drop_deg=30.0):
     """Three camera paths (lists of world-from-camera 4x4) from the seed view `cam_T`: an orbit about the vertical
     axis through `aim` to the left and to the right by `yaw_deg`, and a push-in toward `aim` covering `push` of the
     distance while pitching `drop_deg` further down (the wrist camera's distances)."""

@@ -350,7 +350,7 @@ def main():
     ap.add_argument("--inputs")
     ap.add_argument("--out")
     ap.add_argument("--stride", type=int, default=4)
-    ap.add_argument("--iters", type=int, default=3000)
+    ap.add_argument("--iters", type=int, default=6000)
     ap.add_argument("--mapanything", default=str(MAPANYTHING), help="MapAnything's weights (a local folder)")
     args = ap.parse_args()
     MAPANYTHING = Path(args.mapanything)
