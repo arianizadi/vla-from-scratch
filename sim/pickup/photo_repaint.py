@@ -1,0 +1,310 @@
+"""Repaint simulator frames as photographs with an image generator, conditioned on the simulator's own render.
+
+Reads the frames photo_inputs.py wrote (rgb, depth, segmentation per camera) and writes, per frame and camera, the
+repaint at the generator's size and at the policy's 448 and 224:
+
+  <out>/<frame>/<cam>_<size>.png  and  <out>/<frame>/<cam>.json (prompt, seed, settings, seconds)
+
+Generators (HF_HUB_OFFLINE=1, from the local Hugging Face cache):
+  qwen    Qwen-Image-Edit-2511 (QwenImageEditPlusPipeline), the transformer stored in float8 and computed in bfloat16
+  klein   FLUX.2-klein-9B (Flux2KleinPipeline, step-distilled: 4 steps), the frame as a reference image
+
+What the generator is given (--control): `rgb` the render; `blur` the render blurred (colours and layout, no edges);
+`depth` the depth map alone; `depth_seg` the depth map and the segmentation in flat colours; `rgb_depth` the render
+and its depth. --strength s < 1 starts the denoising from the frame's own latents noised to sigma s (SDEdit) instead of
+from pure noise: lower keeps more of the render.
+
+Prompts: a bank of rooms, benches, surfaces, lights and clutter (BANKS); one room per episode (the same prompt and
+seed for every frame and both cameras of an episode), drawn from bank A or B.
+
+  python -m sim.pickup.photo_repaint --inputs <dir> --out <dir> --model qwen --control rgb --bank A --steps 30
+"""
+
+import argparse
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image, ImageFilter
+
+ROOMS = {
+    "A": [
+        "a small home workshop with a pegboard of hand tools on the wall behind",
+        "a university robotics lab with grey shelving and cable trays in the background",
+        "a greenhouse potting area with seedling trays and terracotta pots in the background",
+        "a garage workbench area with a red tool chest and a folded ladder in the background",
+        "a makerspace with a 3D printer and plastic storage bins in the background",
+        "a basement hobby room with exposed brick wall in the background",
+    ],
+    "B": [
+        "a bright kitchen counter with tiled backsplash and a coffee machine in the background",
+        "an electronics repair bench with an oscilloscope and spools of wire in the background",
+        "a school science classroom with a whiteboard in the background",
+        "a woodworking shop with sawdust, clamps and lumber racks in the background",
+        "a plant nursery shed with watering cans and soil bags in the background",
+        "an office corner with a monitor, books and a window with blinds in the background",
+    ],
+}
+SURFACES = {
+    "A": [
+        "an oiled oak butcher-block workbench top",
+        "a green self-healing cutting mat with grid lines on a wooden bench",
+        "a scratched brushed-steel bench top",
+        "a worn plywood bench top with pencil marks",
+        "a light birch bench top",
+        "a black rubber anti-static mat",
+    ],
+    "B": [
+        "a white laminate table top",
+        "a weathered pine potting bench",
+        "a grey concrete-look work surface",
+        "a dark walnut desk",
+        "an MDF board with paint stains",
+        "a stainless-steel lab bench",
+    ],
+}
+LIGHTS = {
+    "A": [
+        "soft daylight from a window on the left",
+        "cool overhead fluorescent tube lighting",
+        "warm late-afternoon sun with long shadows",
+        "a bright LED shop light from above",
+    ],
+    "B": [
+        "overcast diffuse daylight",
+        "a warm desk lamp from the right",
+        "mixed daylight and ceiling spotlights",
+        "evening light with warm tungsten bulbs",
+    ],
+}
+CLUTTER = {
+    "A": ["a few screwdrivers and a tape measure", "a coil of cable and a multimeter", "a coffee mug and a notebook", ""],
+    "B": ["a pair of pliers and some zip ties", "a seed packet and a trowel", "a ruler and a roll of tape", ""],
+}
+COLOURS = {
+    "cube": "red cube",
+    "can": "green cylinder",
+    "hex": "blue hexagonal nut",
+    "tblock": "yellow T-shaped block",
+    "cube_orange": "orange cube",
+    "cube_pink": "pink cube",
+    "cube_dark": "dark cube",
+}
+
+
+def scene_prompt(episode: int, bank: str):
+    """The room of an episode: (description, choice indices), fixed by the episode and the bank."""
+    rng = np.random.default_rng([episode, ord(bank)])
+    picks = [int(rng.integers(len(x[bank]))) for x in (ROOMS, SURFACES, LIGHTS, CLUTTER)]
+    room, surface, light, clutter = (x[bank][i] for x, i in zip((ROOMS, SURFACES, LIGHTS, CLUTTER), picks))
+    return room, surface, light, clutter, picks
+
+
+def build_prompt(meta, cam, control, bank):
+    room, surface, light, clutter, _ = scene_prompt(meta["episode"], bank)
+    objects = ", ".join("a small " + COLOURS.get(o, o) for o in meta["objects"])
+    where = (
+        "seen from a camera in front of the robot"
+        if cam == "front"
+        else "seen from a small camera mounted on the robot's wrist, looking down past the gripper jaws"
+    )
+    clutter_s = f" Off to the side, out of the way: {clutter}." if clutter else ""
+    keep = (
+        "Keep the exact composition, camera angle and the exact position, size and pose of the robot arm, its "
+        "two-jaw gripper and every object; change only materials, textures and lighting."
+    )
+    if control in ("rgb", "blur", "rgb_depth"):
+        lead = "Turn this simulator render into a realistic photograph."
+        if control == "rgb_depth":
+            lead += " The second image is its depth map (near is bright)."
+    elif control == "depth":
+        lead = "Generate a realistic photograph whose scene geometry matches this depth map exactly (near is bright)."
+    else:
+        lead = (
+            "Generate a realistic photograph whose geometry matches the depth map in the first image (near is "
+            "bright); the second image labels the parts (label colours, not real colours): robot arm grey, gripper "
+            "white, the objects red and blue, table brown."
+        )
+    return (
+        f"{lead} {keep} The photo shows a small desktop six-axis robot arm made of machined aluminium and black "
+        f"plastic, mounted on {surface} in {room}, {light}. On the bench in front of it: {objects}, each keeping "
+        f"its colour and shape. {where}.{clutter_s} Natural camera noise, realistic shadows and reflections, "
+        f"sharp focus, photographic."
+    )
+
+
+NEGATIVE = "render, CGI, 3D render, cartoon, illustration, flat shading, plastic toy look, blurry, distorted, extra arms"
+SEG_RGB = np.array(
+    [[40, 40, 40], [150, 100, 60], [128, 128, 128], [255, 255, 255], [255, 0, 0], [0, 160, 255], [200, 200, 200]],
+    np.uint8,
+)
+
+
+def control_images(frame_dir, cam, size, control):
+    rgb = Image.open(frame_dir / f"rgb_{cam}_{size}.png").convert("RGB")
+    if control == "rgb":
+        return [rgb]
+    if control == "blur":
+        return [rgb.filter(ImageFilter.GaussianBlur(radius=size / 64))]
+    inv = 1.0 / np.maximum(np.load(frame_dir / f"depth_{cam}_{size}.npy").astype(np.float32), 1e-3)  # disparity
+    lo, hi = np.percentile(inv, 1), np.percentile(inv, 99.5)
+    d8 = (255 * np.clip((inv - lo) / max(hi - lo, 1e-6), 0, 1)).astype(np.uint8)
+    dimg = Image.fromarray(np.stack([d8] * 3, -1))
+    if control == "depth":
+        return [dimg]
+    if control == "rgb_depth":
+        return [rgb, dimg]
+    seg = np.array(Image.open(frame_dir / f"seg_{cam}_{size}.png"))
+    return [dimg, Image.fromarray(SEG_RGB[seg])]
+
+
+class SDEdit:
+    """Start the denoising from the reference image's latents noised to sigma `strength` (both pipelines put the first
+    reference image's packed latents in the same token layout as the output's)."""
+
+    def __init__(self, pipe, kind):
+        self.pipe, self.kind, self.strength = pipe, kind, None
+        self.latents = self.image_latents = None
+        orig_prep = pipe.prepare_latents
+        orig_set = pipe.scheduler.set_timesteps
+
+        def prep(*a, **k):
+            out = orig_prep(*a, **k)
+            self.latents = out[0]
+            if kind == "qwen":
+                self.image_latents = out[1]
+            return out
+
+        pipe.prepare_latents = prep
+        if kind == "klein":
+            orig_img = pipe.prepare_image_latents
+
+            def prep_img(*a, **k):
+                out = orig_img(*a, **k)
+                self.image_latents = out[0]
+                return out
+
+            pipe.prepare_image_latents = prep_img
+
+        def set_timesteps(*a, **k):
+            orig_set(*a, **k)
+            if self.strength is None or self.strength >= 1:
+                return
+            s = pipe.scheduler
+            keep = int((s.sigmas[:-1] <= self.strength + 1e-6).sum())
+            keep = max(keep, 1)
+            s.timesteps = s.timesteps[-keep:]
+            s.sigmas = s.sigmas[-keep - 1 :]
+            s.num_inference_steps = keep
+            sigma0 = float(s.sigmas[0])
+            lat = self.latents
+            img = self.image_latents[:, : lat.shape[1]].to(lat.dtype)
+            lat.mul_(sigma0).add_((1 - sigma0) * img)
+
+        pipe.scheduler.set_timesteps = set_timesteps
+
+
+def load(model, device, offload=False):
+    from diffusers import Flux2KleinPipeline, QwenImageEditPlusPipeline
+
+    if model == "qwen":
+        pipe = QwenImageEditPlusPipeline.from_pretrained("Qwen/Qwen-Image-Edit-2511", torch_dtype=torch.bfloat16)
+        pipe.transformer.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)
+    else:
+        pipe = Flux2KleinPipeline.from_pretrained("black-forest-labs/FLUX.2-klein-9B", torch_dtype=torch.bfloat16)
+    if offload:  # each part on the GPU only while it runs (the text encoder leaves before the transformer comes)
+        pipe.enable_model_cpu_offload()
+    else:
+        pipe.to(device)
+    pipe.set_progress_bar_config(disable=True)
+    return pipe
+
+
+def seed_of(episode, bank, salt=0):
+    return int(hashlib.sha1(f"{episode}-{bank}-{salt}".encode()).hexdigest()[:8], 16)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--inputs", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--model", choices=("qwen", "klein"), default="qwen")
+    ap.add_argument("--control", choices=("rgb", "blur", "depth", "depth_seg", "rgb_depth"), default="rgb")
+    ap.add_argument("--bank", choices=("A", "B"), default="A")
+    ap.add_argument("--steps", type=int, default=None, help="default: 30 (qwen), 4 (klein)")
+    ap.add_argument("--cfg", type=float, default=None, help="qwen true_cfg_scale (default 4), klein guidance (1)")
+    ap.add_argument("--strength", type=float, default=None, help="SDEdit start sigma (< 1); default: from noise")
+    ap.add_argument("--size", type=int, default=1024, help="the generator's size (the inputs' size it reads)")
+    ap.add_argument("--set", default="frames", help="frames, clips, or a glob under the inputs")
+    ap.add_argument("--limit", type=int, default=None, help="only the first N frames")
+    ap.add_argument("--every", type=int, default=1, help="every Nth frame")
+    ap.add_argument("--cams", nargs="+", default=["front", "wrist"])
+    ap.add_argument("--offload", action="store_true", help="model CPU offload (less GPU memory, slower)")
+    ap.add_argument("--salt", type=int, default=0, help="changes every episode's seed")
+    args = ap.parse_args()
+
+    inputs, out = Path(args.inputs), Path(args.out)
+    frames = sorted(p.parent for p in inputs.glob(f"{args.set}/**/meta.json"))[:: args.every][: args.limit]
+    steps = args.steps or (30 if args.model == "qwen" else 4)
+    device = "cuda"
+    t0 = time.time()
+    pipe = load(args.model, device, args.offload)
+    sd = SDEdit(pipe, args.model)
+    sd.strength = args.strength
+    print(f"[repaint] {args.model} loaded in {time.time() - t0:.0f}s; {len(frames)} frames x {len(args.cams)} cams")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "settings.json").write_text(json.dumps(vars(args) | dict(steps=steps), indent=1))
+    times = []
+    for fd in frames:
+        meta = json.loads((fd / "meta.json").read_text())
+        od = out / fd.relative_to(inputs)
+        od.mkdir(parents=True, exist_ok=True)
+        for cam in args.cams:
+            if (od / f"{cam}_224.png").exists():
+                continue
+            prompt = build_prompt(meta, cam, args.control, args.bank)
+            images = control_images(fd, cam, args.size, args.control)
+            seed = seed_of(meta["episode"], args.bank, args.salt)
+            g = torch.Generator(device).manual_seed(seed)
+            torch.cuda.synchronize()
+            t = time.time()
+            if args.model == "qwen":
+                img = pipe(
+                    image=images,
+                    prompt=prompt,
+                    negative_prompt=NEGATIVE,
+                    true_cfg_scale=args.cfg if args.cfg is not None else 4.0,
+                    num_inference_steps=steps,
+                    height=args.size,
+                    width=args.size,
+                    generator=g,
+                ).images[0]
+            else:
+                img = pipe(
+                    image=images,
+                    prompt=prompt,
+                    guidance_scale=args.cfg if args.cfg is not None else 1.0,
+                    num_inference_steps=steps,
+                    height=args.size,
+                    width=args.size,
+                    generator=g,
+                ).images[0]
+            torch.cuda.synchronize()
+            dt = time.time() - t
+            times.append(dt)
+            img = img.convert("RGB").resize((args.size, args.size), Image.LANCZOS)
+            img.save(od / f"{cam}_{args.size}.png")
+            for s in (448, 224):
+                img.resize((s, s), Image.LANCZOS).save(od / f"{cam}_{s}.png")
+            (od / f"{cam}.json").write_text(json.dumps(dict(prompt=prompt, seed=seed, seconds=round(dt, 2))))
+        print(f"[repaint] {fd.relative_to(inputs)} ({np.mean(times) if times else 0:.1f} s/image)", flush=True)
+    summary = dict(images=len(times), mean_s=float(np.mean(times)) if times else None, total_s=time.time() - t0)
+    (out / "timing.json").write_text(json.dumps(summary))
+    print(f"[repaint] done: {summary}")
+
+
+if __name__ == "__main__":
+    main()
