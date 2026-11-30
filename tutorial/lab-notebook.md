@@ -2836,6 +2836,44 @@ their configurations, logs and evaluation results are kept. Films for the user (
 model): `vla-ar4-02-pick-far-camera-diagnosis.mp4`, the first 8 episodes of the diagnostic re-run of the best
 far-camera checkpoint (DINOv3 seed 44, checkpoint 5: 12/50 in its evaluation, 1/8 here), unpicked.
 
+## Three tests from the literature (AR4 `pick_target`, in progress)
+
+Three changes to the recipe of the AR4 pick runs (frozen DINOv2 at 224 px, 1 s memory, the pick camera, paired looks,
+DART demonstrations as 0.6 of the batches, normalisation scale floored at 0.05, 5M samples), each against the same
+recipe without it at equal compute, three seeds each (42, 43, 44; a difference of 5 points or less between single seeds
+is noise). The baseline is the pick-camera DART run of the port (`dp_dinov2_lang_frames_1s_ar4_pick_target_pc_dart_5m`,
+seeds 42 and 43, and seed 44 run here with the same command). Everything runs with the arm model the pick data was made
+with (the 6 mm pads), and is evaluated from random starts in front, as the data starts.
+
+| Test | Paper | What changes | Measured on |
+|---|---|---|---|
+| 1. Scripted-expert DAgger | "Policy-Calibrated DAgger: Offline Calibrated Noise Injection for Imitation Learning", arXiv 2609.30462 | a trained policy drives, the expert labels every frame from the state reached (`collect.py --dagger`, `ScriptedExpert.label`); those labels as 0.25 of the batches beside DART's 0.6; the policy's own per-joint spread about the labels measured (`calibrate_noise.py`) as the noise a DART collection would be given | grip error per axis (median, 90th percentile; height especially), success, seed spread |
+| 2. Depth-lifted image tokens, 4D RoPE | "An Empirical Study on What Matters for Viewpoint-Generalizable Policies in Visual Imitation Learning", arXiv 2609.32762 | the DINOv2 patch tokens placed at the 3D point their centre pixel sees (rendered depth, the cameras' calibration), the proprioception and action tokens at the gripper's place by forward kinematics (the action tokens' from the noised chunk), attention rotated by (x, y, z, t) instead of the sequence order; trained with holes in about a sixth of every image | the report card's held-out looks (camera, bench, lighting), plain, and with holes at test |
+| 3. Equivariant counterfactual training | "When Instructions Retrieve Trajectories: Diagnosing and Mitigating Generalization Failures in VLA Models", arXiv 2609.39971 | every clean demonstration paired with the expert's demonstration of the same instruction with the named object and another swapped (`--swap_positions`), both in one batch at the same flow time and noise (`pair_batch`; half of a pairs batch counterparts, the samples per step unchanged) | swapped positions (on the training layouts and on new ones), eight phrasings never trained on (`pick_target_novel`), plain |
+
+**Data.** Test 3: 2000 counterparts collected from the clean set's seeds and random starts (2200 attempted, as the
+clean set; 178,471 frames, 13 minutes with 40 processes), re-rendered in the pick-camera set's looks and scenario seeds
+(`rerender.py --look_order_from`), joined with it frame by frame: 5610 pairs (390 episodes whose seed the expert solved
+in only one of the two layouts are left out), 522,678 frames. Test 2: the pick-camera clean and DART sets with every
+frame's patch points (`add_points.py --from_actions`, replayed from their recorded commands with the code they were
+drawn with, every copy in its own look and scenario seed, so that a moved camera is where its images were drawn; 18
+minutes per set), the images untouched, so that the port's runs are this test's baseline; the arm's chain for the
+action tokens' places is exported from the model (`kinematics.py`, 0.0001 mm from MuJoCo over 300 poses). The depth
+lift is checked against the table's top (flat at its height within the depth buffer's 0.9 to 1.7 mm at a metre) and the
+cameras' rays through the objects; the 4D rotation against its relative property and a hand-worked chain.
+
+**Checks before the runs.** A 30k-sample run of the 4D-position policy on 300 episodes trained at 285 samples/s (the
+baseline's speed on the same machine) and was served with its points and with holes, end to end; a pairs batch
+was drawn through the training pipeline (512 images for 64 samples, the counterparts' actions different from the
+samples', 64 samples after pairing).
+
+**What went wrong on the way** (each fixed): the first points and counterparts were made from the far-camera sets
+and thrown away when the pick camera replaced it (38 GB deleted); the shared environment imports the training code from
+another checkout when a script is run by its path (preprocessing, training), so the runs here set `PYTHONPATH` to their
+own; Ray's start timed out under a machine load of 200 to 400 (its dashboard agent), fixed with
+`RAY_raylet_start_wait_time_s=600 RAY_agent_register_timeout_ms=600000` (up in 43 s); MuJoCo's EGL device query hung
+machine-wide for about 40 minutes (05:08 to 05:47 UTC), stalling every evaluator.
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |
