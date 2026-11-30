@@ -37,7 +37,7 @@ data)
     [ -f "$out/meta/info.json" ] && continue
     (cd "$PHOTO_REPLAY" && nice -n 10 "$PHOTO3D_PY" -m sim.pickup.photo_room_data --src "data/lerobot/$src" --out "$out" \
       --rooms "$PHOTO_ROOMS" --room_names ${PHOTO_TRAIN_ROOMS:-room00 room01 room02 room03} --copies 3 \
-      --workers "${PHOTO_WORKERS:-8}")
+      --workers "$(( ${PHOTO_WORKERS:-8} > 16 ? 16 : ${PHOTO_WORKERS:-8} ))")  # at most 16
     ln -sfn "$out" "data/lerobot/photo_${src}_rooms"
   done ;;
 prep)
@@ -45,7 +45,7 @@ prep)
   export PYTHONPATH="$PWD"  # the shared environment would import vla_foundry from another checkout
   for d in "${ROOMS[@]}"; do
     [ -f "data/preprocessed/${d}_1s/shards/stats.json" ] && continue
-    PICKUP_WORKERS=${PICKUP_WORKERS:-16} sim/pickup/scripts/preprocess.sh "$d" "${d}_1s" preprocess_1s
+    PICKUP_WORKERS=$(( ${PICKUP_WORKERS:-16} > 16 ? 16 : ${PICKUP_WORKERS:-16} )) sim/pickup/scripts/preprocess.sh "$d" "${d}_1s" preprocess_1s
   done ;;
 train)
   cd "${PHOTO_EVAL_TREE:-.}"  # trained with the code the procedural arm's own runs were (before the near-clip change)
@@ -59,7 +59,8 @@ train)
   PICKUP_DATA_WEIGHTS=$weights PICKUP_STATS_DATASETS="${PC[*]}" PICKUP_NUM_CHECKPOINTS=10 \
   PICKUP_ABOUT="photoreal study, phase B, arm $arm: $data (weights $weights), DINOv3, DART 0.6, 5M, seed $seed" \
     sim/pickup/scripts/train_resilient.sh $CONFIG "$data" "$(run)" 5000000 \
-    --hparams.seed "$seed" --data.seed "$seed" --data.normalization.epsilon 0.05 ;;
+    --hparams.seed "$seed" --data.seed "$seed" --data.normalization.epsilon 0.05 \
+    --data.num_workers "${PHOTO_LOADERS:-4}" ;;  # 4 data loaders: the machine's CPUs are oversubscribed
 card)
   # evaluated with the code the pick-camera sets were drawn with (PHOTO_EVAL_TREE: 8607a76 with the room scenario
   # beside it), as their own runs are: the wrist camera's near clip changed after it
