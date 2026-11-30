@@ -58,6 +58,14 @@ class Replayer:
     """Replays the episodes of one source dataset (its task, leaf drawing and start) and renders them in looks."""
 
     def __init__(self, info, image_size=224):
+        from . import robot as ROBOT
+
+        arm = info.get("arm", "panda")
+        if arm != ROBOT.ARM_KIND or info.get("arm_model_sha256", ROBOT.model_digest()) != ROBOT.model_digest():
+            raise SystemExit(
+                f"[rerender] the collection was made with the {arm} arm and another model file than this process loads "
+                "(PICKUP_ARM, PICKUP_ARM_XML): it would not replay"
+            )
         self.task, self.leaf_fix = info["sim_task"], bool(info.get("leaf_fix"))
         self.image_size = image_size
         self.park_reset = bool(info.get("park_reset"))

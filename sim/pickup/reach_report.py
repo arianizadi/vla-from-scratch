@@ -80,7 +80,7 @@ def _run_episode(job):
         success=bool(info["success"]),
         steps=env.steps,
         damaged=info.get("damaged"),
-        off_band=info.get("cut_off_band", []),
+        off_band=info.get("grip_off_band", []),
         shoots=len(env.active),
         cuts=cuts,
         approach=kinds,

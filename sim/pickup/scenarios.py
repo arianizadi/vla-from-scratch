@@ -202,7 +202,7 @@ class Scenario:
 
 # ---------------------------------------------------------------------------------------------------- B1 lighting
 KEY_POS, FILL_POS = (0.4, -0.3, 1.6), (0.9, 0.6, 1.2)  # the two lights of env.build_model
-LIGHT_TARGET = np.array([0.55, 0.0, 0.15])  # about the middle of the plant
+LIGHT_TARGET = np.array([0.55, 0.0, 0.15]) * E.SCALE + [E.SHIFT, 0, 0]  # about the middle of the plant
 
 
 class Lighting(Scenario):
@@ -295,9 +295,9 @@ class Camera(Scenario):
     # ones (3-4 cm, 3.5-5 degrees, blur 1-1.5 px, noise 7-10). Without a split: the whole range.
     splits = {"train": modes, "test": modes}
     RANGES = {
-        None: dict(shift=(0.01, 0.04), angle=(1.0, 5.0), blur=(0.6, 1.5), noise=(3.0, 10.0)),
-        "train": dict(shift=(0.01, 0.03), angle=(1.0, 3.5), blur=(0.6, 1.0), noise=(3.0, 7.0)),
-        "test": dict(shift=(0.03, 0.04), angle=(3.5, 5.0), blur=(1.0, 1.5), noise=(7.0, 10.0)),
+        None: dict(shift=(0.01 * E.SCALE, 0.04 * E.SCALE), angle=(1.0, 5.0), blur=(0.6, 1.5), noise=(3.0, 10.0)),
+        "train": dict(shift=(0.01 * E.SCALE, 0.03 * E.SCALE), angle=(1.0, 3.5), blur=(0.6, 1.0), noise=(3.0, 7.0)),
+        "test": dict(shift=(0.03 * E.SCALE, 0.04 * E.SCALE), angle=(3.5, 5.0), blur=(1.0, 1.5), noise=(7.0, 10.0)),
     }
     needs_plant = False
 
@@ -399,7 +399,7 @@ class Wind(Scenario):
 BUMP_SPEED = 3.0  # rad/s: how fast a bump turns the plate
 # The bump waits until the gripper is clear of the plant: this far from the main stem's axis (seen from above), or this
 # far above the top of the flower (metres)
-BUMP_CLEAR, BUMP_ABOVE = 0.15, 0.06
+BUMP_CLEAR, BUMP_ABOVE = 0.15 * E.SCALE, 0.06 * E.SCALE
 
 
 class Bump(Scenario):
@@ -510,7 +510,7 @@ class Sticky(Scenario):
 
 
 # -------------------------------------------------------------------------------------------- A5 nothing to do
-HOME_TOL = 0.05  # metres: the gripper counts as home this close to where it is at the home pose
+HOME_TOL = 0.05 * E.SCALE  # metres: the gripper counts as home this close to where it is at the home pose
 HOME_HOLD = 20  # control steps at home that end the episode as a success
 NOTHING_MAX_STEPS = 300
 
@@ -532,7 +532,7 @@ class NothingToDo(Scenario):
 
     def init(self, env):
         d = mujoco.MjData(env.model)
-        d.qpos[:7] = E.HOME_Q
+        d.qpos[: env.nj] = E.HOME_Q
         mujoco.mj_kinematics(env.model, d)
         env.home_tcp = d.site_xpos[env.tcp_id].copy()
 
@@ -876,7 +876,7 @@ class ChooseShoots(Scenario):
 
 # ---------------------------------------------------------------------------------------------------------- A1 ties
 TIE_SCALE = 1.8  # the tie as modelled is 2-3 pixels wide in the policy's 224-pixel view; scaled, about 6
-TIE_AT = 0.058  # metres from the main stem's axis along the shoot: beyond the cut zone, on the part that falls
+TIE_AT = 0.058 * E.SCALE  # metres from the main stem's axis along the shoot: beyond the cut zone, on the part that falls
 TIE_FRAMES = {
     "colour": ("cut the shoot with the {c} tie", "prune the shoot tied with {c}", "remove the shoot with the {c} tie"),
     "one": ("cut the shoot with the tie", "prune the tied shoot", "remove the shoot that has a tie"),
@@ -900,7 +900,7 @@ class Ties(_Sized, ChooseShoots):
     sized_meshes = (("sit_tie", TIE_SCALE),)
 
     def build(self, spec):
-        _add_mesh(spec, "sit_tie", TIE_SCALE)
+        _add_mesh(spec, "sit_tie", TIE_SCALE * E.SCALE)
         self._build_sizes(spec)
         for k in range(E.MAX_SHOOTS):
             g = _visual(spec.body(f"shoot{k}"), f"shoot{k}_tie", "sit_tie", (1, 1, 1, 1))
@@ -1061,7 +1061,7 @@ class Buds(_Sized, ChooseShoots):
     def build(self, spec):
         a = manifest()
         for mesh in ("sit_bud_body", "sit_bud_sepals"):
-            _add_mesh(spec, mesh)
+            _add_mesh(spec, mesh, E.SCALE)
         self._build_sizes(spec)
         (shape,) = a["assets"]["bud"]["collision"]
         for k in range(E.MAX_SHOOTS):
@@ -1349,7 +1349,7 @@ class BenchRandom(Scenario):
 
 # ------------------------------------------------------------------------------------------------- B4 distractors
 DISTRACTORS = ("watering_can", "gloves", "trowel", "seed_packet", "pot_small")
-DISTRACTOR_RING = (0.12, 0.40)  # metres from the stand's axis: clear of its base (radius 0.11) and on the table
+DISTRACTOR_RING = (0.12 * E.SCALE, 0.40 * E.SCALE)  # metres from the stand's axis: clear of its base (radius 0.11) and on the table
 DISTRACTOR_SIDE = np.radians(100)  # placed within this of the stand's +x (away from the robot's working side)
 MOVED = 0.01  # metres: a distractor that has moved this far was disturbed
 
@@ -1377,14 +1377,15 @@ class Distractors(Scenario):
             body = spec.worldbody.add_body(name=f"sit_{name}", pos=[2.0 + 0.4 * i, -3.0, -0.75])
             body.add_freejoint()
             for mesh in asset["meshes"]:
-                _add_mesh(spec, mesh)
+                _add_mesh(spec, mesh, E.SCALE)
                 _visual(body, f"sit_{name}_{mesh}", mesh, a["meshes"][mesh]["rgba"], group=2)
             shapes = asset["collision"]
             for j, c in enumerate(shapes):
-                g = E._solid(body, f"sit_{name}_col{j}", c["type"], c["size"], c["pos"], c["quat"])
+                size, pos = [v * E.SCALE for v in c["size"]], [v * E.SCALE for v in c["pos"]]
+                g = E._solid(body, f"sit_{name}_col{j}", c["type"], size, pos, c["quat"])
                 g.mass = asset["mass"] / len(shapes)
         for mesh in a["assets"]["bee"]["meshes"]:
-            _add_mesh(spec, mesh)
+            _add_mesh(spec, mesh, E.SCALE)
         for k in range(E.MAX_SHOOTS):
             for mesh in a["assets"]["bee"]["meshes"]:
                 _visual(spec.body(f"shoot{k}"), f"shoot{k}_{mesh}", mesh, a["meshes"][mesh]["rgba"])
@@ -1400,7 +1401,8 @@ class Distractors(Scenario):
         # the footprint radius of each, from its meshes' bounds (seen from above)
         meshes = manifest()["meshes"]
         self.radius = {
-            n: max(
+            n: E.SCALE
+            * max(
                 np.linalg.norm(np.maximum(np.abs(meshes[x]["min"][:2]), np.abs(meshes[x]["max"][:2])))
                 for x in manifest()["assets"][n]["meshes"]
             )

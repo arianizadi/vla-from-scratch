@@ -1,23 +1,34 @@
-"""MuJoCo tabletop pick-up environment: Franka Panda + Blender-authored objects.
+"""MuJoCo tabletop environment: a robot arm with a two-jaw gripper (robot.py: the Annin AR4 by default, or the Franka
+Panda) and Blender-authored objects.
 
-Observation: two RGB cameras (front, wrist) + 8-D state (7 joint angles, gripper opening in [0, 1]).
-Action:      8-D absolute target (7 joint position targets, gripper command 1=open / 0=closed).
+Observation: two RGB cameras (front, wrist) + the state (the arm's joint angles, then the jaws' opening in [0, 1]).
+Action:      absolute targets: the arm's joint position targets, then a gripper command (1 = open, 0 = shut).
+             The AR4 has six joints (7-D state and action), the Panda seven (8-D). env.state_dim / env.action_dim.
 Control runs at 20 Hz (25 physics substeps of 2 ms).
+
+The scene is the Panda's, moved toward the robot for the AR4 (SHIFT: the plant, the stand, the objects' area, the
+cameras), with the objects to pick scaled to fit between the AR4's jaws, which open 28 mm (OBJECT_SCALE).
 
 Tasks
   pick_cube    one red cube; "pick up the red cube"
   pick_target  three of four objects on the table; "pick up the <object>" names the target
-  prune_one / prune_turn / prune  a potted plant on a turntable with two push buttons; cut the side shoots off
-               the main stem without damaging the flower or the stem (see TASKS)
-  prune_named / prune_named_heldout  the same plant; cut only the shoot the instruction names (lowest / middle /
+  prune_one / prune_turn / prune  a potted plant on a turntable with two push buttons; grip each side shoot at its grip
+               point, which pinches it off, without damaging the flower or the main stem (see TASKS)
+  prune_named / prune_named_heldout  the same plant; grip only the shoot the instruction names (lowest / middle /
                highest), in training phrasings or in phrasings never used for training (phrasings.py)
-  reason_<kind> / reason_<kind>_heldout / reason_mix / reason_mix_heldout  the same plant; the shoots to cut follow
+  reason_<kind> / reason_<kind>_heldout / reason_mix / reason_mix_heldout  the same plant; the shoots to grip follow
                from the instruction and what is seen (ordinal, conditional, exclusion) or was seen (hidden: a card in
                the pot names the shoot); see reasoning.py
   aim_<drill> / aim_mix / aim_each  the aim range (aim.py): short motor drills on the bare table, apart from any
                task (touch, pose, hold, track, flick, press, pinch); "touch the red dot", "press the blue button"
   avoid_<drill> / avoid_mix / avoid_each  avoidance drills (avoid.py): the same with obstacles and a keep-out zone
                (box, shelf, gap, wall, hot, turn); touching an obstacle or entering the zone fails
+  (the aim range, the avoidance drills and the stem-cutting tasks cut_stem and cut_one are built for the Panda only)
+
+A grip (the test of the AR4's gripper, in place of the Panda-era cut): the gripper is commanded shut on the target, the
+target lies between the jaws inside its grip zone, and both jaw pads touch it, for GRIP_STEPS control steps in a row.
+Every grip records its error, the jaws' centre from the intended grip point, in mm (grip_error). (In the code a grip of
+a shoot is still called a cut where the name is internal: env.cut is the set of shoots gripped and pinched off.)
 
 Scenarios (scenarios.py) change the world or the task on top of any of these: PickupEnv("prune", scenario="wind").
 """
@@ -31,9 +42,30 @@ import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
 from . import phrasings, reasoning  # noqa: E402
+from . import robot as robot_lib  # noqa: E402
+from .robot import ARM_KIND, PANDA_XML  # noqa: E402, F401
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-PANDA_XML = ASSETS / "third_party" / "mujoco_menagerie" / "franka_emika_panda" / "panda.xml"
+
+# The scene against the Panda's, for the arm in use: the plant, the stand, the table layout and the cameras may be
+# scaled by SCALE about the robot's base (1 for both arms: the plant was sized for a hand as large as the AR4's with its
+# wrist camera's bracket, and at 0.7 to 0.9 the AR4 found no way in to most shoots); the objects to pick by OBJECT_SCALE
+# (the AR4's jaws open 28 mm, the Panda's 80). PICKUP_SCENE_SCALE overrides SCALE (for measuring reach).
+SCALE = float(os.environ.get("PICKUP_SCENE_SCALE") or 1.0)
+OBJECT_SCALE = 1.0 if ARM_KIND == "panda" else 0.45
+# The work area moved toward the robot (metres along x) after scaling: the AR4 reaches less far than the Panda (the
+# plant's stand 45 cm out instead of 55). PICKUP_SCENE_SHIFT overrides it.
+SHIFT = float(os.environ.get("PICKUP_SCENE_SHIFT") or (0.0 if ARM_KIND == "panda" else -0.10))
+# Episode limits against the Panda's: the AR4 moves its joints at most 1.2 rad/s (arm.AR4Arm.JOINT_SPEED) and turns the
+# plant a little more often to find a way in (expert.TURN_TRIES), so its episodes get half as long again
+EPISODE_SCALE = 1.0 if ARM_KIND == "panda" else 1.5
+
+
+def _s(*values):
+    """Lengths of the scene, scaled (one value, or a tuple)."""
+    out = tuple(v * SCALE for v in values)
+    return out[0] if len(out) == 1 else out
+
 
 STEEL = (0.75, 0.76, 0.78, 1)
 # Body frame conventions match the Blender export origins (see assets/build_assets_blender.py).
@@ -112,6 +144,21 @@ for _colour, _rgba in FLOWER_COLOURS:
         grasp_sym=None,
         grasp_axis=0.0,
     )
+
+
+def _scale_object(obj, k):
+    """An object `k` times its size: collision and drawn shapes, their heights, its rest height and its band."""
+    out = dict(obj, scale=k, rest_z=obj["rest_z"] * k)
+    out["collision"] = [(t, tuple(v * k for v in size), z * k, *rest) for t, size, z, *rest in obj["collision"]]
+    out["visual"] = [(mesh, rgba, z * k) for mesh, rgba, z in obj["visual"]]
+    out["prim_visual"] = [(t, tuple(v * k for v in size), rgba, z * k) for t, size, rgba, z in obj.get("prim_visual", [])]
+    if "band" in obj:
+        out["band"] = tuple(v * k for v in obj["band"])
+    return out
+
+
+# the objects to pick scaled to fit the jaws (OBJECT_SCALE); the flowers on stems with the scene (SCALE)
+OBJECTS = {n: _scale_object(o, SCALE if o.get("grasp") == "side" else OBJECT_SCALE) for n, o in OBJECTS.items()}
 TASKS = {
     "pick_cube": dict(pool=["cube"], num_objects=1),
     "pick_target": dict(pool=["cube", "can", "hex", "tblock"], num_objects=3),
@@ -200,23 +247,28 @@ for _drill in ("touch", "pose", "hold", "track", "flick", "press", "pinch", "mix
 for _drill in ("box", "shelf", "gap", "wall", "hot", "turn", "mix", "each"):
     TASKS[f"avoid_{_drill}"] = dict(aim="avoid", avoid=_drill, num_objects=1)
 MAX_LEAVES = 4
-LEAF_HALF = (0.035, 0.0015, 0.065)  # metres: a plate 7 cm wide and 13 cm tall
+LEAF_HALF = _s(0.035, 0.0015, 0.065)  # metres: a plate 7 cm wide and 13 cm tall (Panda scale)
 LEAF_RGBA = (0.22, 0.52, 0.16, 1)
-FRONT_CAMERA_XY = np.array([1.15, -0.55])
+FRONT_CAMERA_POS = np.array(_s(1.15, -0.55, 0.62)) + [SHIFT, 0, 0]
+FRONT_CAMERA_AIM = np.array(_s(0.42, 0.0, 0.10)) + [SHIFT, 0, 0]
+FRONT_CAMERA_XY = FRONT_CAMERA_POS[:2]
 
-HOME_Q = np.array([0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853])
+HOME_Q = robot_lib.home_pose()  # the arm's home joints, from the model (robot.py)
+NJ = len(HOME_Q)  # the arm's joints: 6 for the AR4, 7 for the Panda
 CONTROL_HZ = 20
 TIMESTEP = 0.002
 SUBSTEPS = int(round(1.0 / (CONTROL_HZ * TIMESTEP)))
-SPAWN_X = (0.38, 0.62)
-SPAWN_Y = (-0.22, 0.22)
-LIFT_HEIGHT = 0.08  # metres above rest height that counts as "lifted"
+SPAWN_X = (_s(0.38) + SHIFT, _s(0.62) + SHIFT)
+SPAWN_Y = _s(-0.22, 0.22)
+SPAWN_GAP = _s(0.11)  # least distance between two objects' centres
+LIFT_HEIGHT = _s(0.08)  # metres above rest height that counts as "lifted"
 HOLD_STEPS = 10  # consecutive lifted control steps required for success
 CONTACT_SOLREF = [0.004, 1.0]
 CONTACT_SOLIMP = [0.95, 0.99, 0.001, 0.5, 2.0]
 CUT_GAP = 0.0015  # cut_stem: half the gap a cut leaves between the ends (rounded caps included) of the two stem pieces
-CUT_STEPS = 3  # cut_stem: consecutive control steps of env.holds_stem that cut a stem
-SPLIT_Z = 0.09  # cut_stem: where a flower's top part meets its base until a cut (metres above the base frame)
+CUT_STEPS = 3  # consecutive control steps of a grip (both pads on the target, between the jaws) that count it
+GRIP_STEPS = CUT_STEPS
+SPLIT_Z = _s(0.09)  # cut_stem: where a flower's top part meets its base until a cut (metres above the base frame)
 
 # Pruning: the plant stand, the plant and its side shoots (meshes and their frames: assets/build_plant_blender.py).
 PLANT_MESHES = (
@@ -234,37 +286,39 @@ PLANT_MESHES = (
     "plant_arrow_cw",
     "plant_arrow_ccw",
 )
-STAND_XY = (0.55, 0.0)  # the stand's axis on the table; its control panel faces the robot (-x)
-STAND_JITTER = 0.015  # metres, uniform in x and y per episode
-PLATE_Z, PLATE_TOP = 0.030, 0.012  # plate bottom in the stand frame; plate thickness (the pot stands on top)
-STEM_BASE, STEM_H, STEM_R = 0.068, 0.240, 0.005  # main stem: base above the pot bottom, length, collision radius
+STAND_XY = (_s(0.55) + SHIFT, 0.0)  # the stand's axis on the table; its control panel faces the robot (-x)
+STAND_JITTER = _s(0.015)  # metres, uniform in x and y per episode
+PLATE_Z, PLATE_TOP = _s(0.030, 0.012)  # plate bottom in the stand frame; plate thickness (the pot stands on top)
+STEM_BASE, STEM_H, STEM_R = _s(0.068, 0.240, 0.005)  # main stem: base above the pot bottom, length, collision radius
 # Buttons in the stand frame: (x, y) of the cap centre and the plate's turning direction while held down.
 # Seen from the robot, the left (+y, blue) button turns the plant counter-clockwise (seen from above).
-BUTTONS = {"ccw": ((-0.145, 0.045), +1), "cw": ((-0.145, -0.045), -1)}
-BUTTON_Z, BUTTON_H, BUTTON_R = 0.026, 0.010, 0.016  # recess floor (cap bottom at rest), cap height, cap radius
-BUTTON_TRAVEL = 0.006  # metres a button can be pushed down
-PRESS_TRAVEL = 0.003  # metres of travel that switch the motor on
+BUTTONS = {"ccw": (_s(-0.145, 0.045), +1), "cw": (_s(-0.145, -0.045), -1)}
+BUTTON_Z, BUTTON_H, BUTTON_R = _s(0.026, 0.010, 0.016)  # recess floor (cap bottom at rest), cap height, cap radius
+BUTTON_TRAVEL = _s(0.006)  # metres a button can be pushed down
+PRESS_TRAVEL = _s(0.003)  # metres of travel that switch the motor on
 TURN_SPEED = 0.7  # rad/s of the plate while a button is held down
 MAX_SHOOTS = 3
 # The card of the hidden kind: stuck upright in the soil near the pot's rim, facing out, coloured on its face and
 # brown on its back (reasoning.LABEL_MEANS). Plant frame: the pot's bottom centre.
-LABEL_RADIUS, LABEL_Z = 0.0365, 0.088  # its centre: distance from the stem's axis, height (the soil is at 0.0685)
-LABEL_HALF = (0.0015, 0.019, 0.016)  # thickness, width, height (half sizes): 38 x 32 mm
+LABEL_RADIUS, LABEL_Z = _s(0.0365, 0.088)  # its centre: distance from the stem's axis, height (the soil is at 0.0685)
+LABEL_HALF = _s(0.0015, 0.019, 0.016)  # thickness, width, height (half sizes): 38 x 32 mm
 LABEL_RGBA = {"white": (0.95, 0.95, 0.93, 1), "yellow": (0.96, 0.84, 0.10, 1), "cyan": (0.15, 0.78, 0.90, 1)}
 LABEL_BACK = (0.40, 0.30, 0.20, 1)
 LABEL_VIEW = np.radians(50)  # the card can be read while it faces within this of the front camera, seen from above
-SHOOT_R = 0.003
-SHOOT_SPLIT = 0.015  # where a shoot's stub (on the plant) meets its outer part until a cut, from the stem's axis
-CUT_ZONE = (0.02, 0.05)  # a shoot is cut where the jaws hold it, this far out along it from the stem's axis
-CUT_MID = 0.035  # the outer part's frame: on the shoot's axis, this far out (env.object_pos of a shoot)
+SHOOT_R = 0.003  # a shoot's radius: not scaled (a real shoot's thickness)
+SHOOT_SPLIT = _s(0.015)  # where a shoot's stub (on the plant) meets its outer part until a cut, from the stem's axis
+CUT_ZONE = _s(0.02, 0.05)  # the grip zone: a grip counts with the jaws' centre this far out along the shoot from the
+# stem's axis (the name is the Panda era's, when closing the jaws there cut the shoot)
+GRIP_ZONE = CUT_ZONE
+CUT_MID = _s(0.035)  # the outer part's frame: on the shoot's axis, this far out (env.object_pos of a shoot)
 # where shoots leave the main stem (above its base), and their least spacing. The highest stays low enough for the
 # open jaws to cut it without touching the flower, the lowest high enough for them to clear the pot's rim.
-SHOOT_HEIGHTS, SHOOT_GAP = (0.07, 0.155), 0.035
-SHOOT_ELEVATION, SHOOT_LENGTH = (np.radians(15), np.radians(35)), (0.07, 0.09)
+SHOOT_HEIGHTS, SHOOT_GAP = _s(0.07, 0.155), _s(0.035)
+SHOOT_ELEVATION, SHOOT_LENGTH = (np.radians(15), np.radians(35)), _s(0.07, 0.09)
 SHOOT_SPREAD = np.radians(100)  # least angle between two shoots, seen from above
 REACH_AZIMUTH = np.pi  # a shoot pointing this way (toward the robot) is in reach without turning the plant
 FACING_SPREAD = np.radians(20)  # prune_one: the shoot points within this of REACH_AZIMUTH
-LEAF_SCALE = 0.8
+LEAF_SCALE = 0.8 * SCALE
 STEM_PUSH_LIMIT = 5.0  # newtons: summed normal force of the robot on the main stem above which it is damaged
 TERRACOTTA, SOIL = (0.72, 0.36, 0.20, 1), (0.22, 0.15, 0.09, 1)
 HOUSING, PLATE_RGBA, MARKS = (0.13, 0.13, 0.14, 1), (0.40, 0.40, 0.43, 1), (0.92, 0.92, 0.92, 1)
@@ -381,8 +435,8 @@ def _add_plant(spec, label=False):
     wb = spec.worldbody
     stand = wb.add_body(name="stand", pos=[STAND_XY[0], STAND_XY[1], 0])  # static: welded to the table
     _look(stand, "stand_vis", HOUSING, "plant_stand_base")
-    _solid(stand, "stand_col0", "cylinder", (0.11, 0.015), (0, 0, 0.015))
-    _solid(stand, "stand_col1", "box", (0.06, 0.066, 0.0115), (-0.12, 0, 0.0145))  # panel, top at the recess floor
+    _solid(stand, "stand_col0", "cylinder", _s(0.11, 0.015), (0, 0, _s(0.015)))
+    _solid(stand, "stand_col1", "box", _s(0.06, 0.066, 0.0115), (_s(-0.12), 0, _s(0.0145)))  # panel, top at the recess floor
     for name, ((bx, by), _) in BUTTONS.items():
         button = stand.add_body(name=f"button_{name}", pos=[bx, by, BUTTON_Z])
         button.add_joint(
@@ -392,19 +446,19 @@ def _add_plant(spec, label=False):
             range=[-BUTTON_TRAVEL, 0],
             limited=mujoco.mjtLimited.mjLIMITED_TRUE,
             stiffness=400.0,  # N/m, preloaded 2 mm against its upper stop: 0.8 N at rest, 3.2 N fully down
-            springref=0.002,
+            springref=_s(0.002),
             damping=1.0,
             armature=0.001,
             solref_limit=[0.004, 1],
         )
         _solid(button, f"button_{name}_col", "cylinder", (BUTTON_R, BUTTON_H / 2), (0, 0, BUTTON_H / 2), density=1000)
         _look(button, f"button_{name}_vis", BUTTON_RGBA[name], "plant_button")
-        _look(button, f"button_{name}_arrow", MARKS, f"plant_arrow_{name}", pos=(0, 0, 0.0094))
+        _look(button, f"button_{name}_arrow", MARKS, f"plant_arrow_{name}", pos=(0, 0, _s(0.0094)))
     plate = stand.add_body(name="plate", pos=[0, 0, PLATE_Z])
     plate.add_joint(name="plate_hinge", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[0, 0, 1], damping=0.02, armature=0.005)
     _look(plate, "plate_vis", PLATE_RGBA, "plant_stand_plate")
     _look(plate, "plate_marks", MARKS, "plant_stand_plate_marks")
-    _solid(plate, "plate_col", "cylinder", (0.1, PLATE_TOP / 2), (0, 0, PLATE_TOP / 2), density=1500)
+    _solid(plate, "plate_col", "cylinder", (_s(0.1), PLATE_TOP / 2), (0, 0, PLATE_TOP / 2), density=1500)
     motor = spec.add_actuator(name="turntable", target="plate_hinge", trntype=mujoco.mjtTrn.mjTRN_JOINT)
     kv = 1.0  # a velocity servo: holds the plate still (control 0) against the arm, up to the force range
     motor.gaintype, motor.biastype = mujoco.mjtGain.mjGAIN_FIXED, mujoco.mjtBias.mjBIAS_AFFINE
@@ -415,16 +469,16 @@ def _add_plant(spec, label=False):
     plant = plate.add_body(name="plant", pos=[0, 0, PLATE_TOP])  # origin: the pot's bottom centre
     _look(plant, "pot_vis", TERRACOTTA, "plant_pot")
     _look(plant, "soil_vis", SOIL, "plant_soil")
-    _solid(plant, "pot_col0", "cylinder", (0.041, 0.020), (0, 0, 0.020))
-    _solid(plant, "pot_col1", "cylinder", (0.0475, 0.0143), (0, 0, 0.0543))  # up to the soil, z = 0.0685
+    _solid(plant, "pot_col0", "cylinder", _s(0.041, 0.020), (0, 0, _s(0.020)))
+    _solid(plant, "pot_col1", "cylinder", _s(0.0475, 0.0143), (0, 0, _s(0.0543)))  # up to the soil, z = 0.0685
     for i in range(16):  # the rim above the soil, as a ring of blocks
         a = 2 * np.pi * i / 16
         _solid(
             plant,
             f"pot_rim{i}",
             "box",
-            (0.003, 0.0095, 0.0033),
-            (0.0468 * np.cos(a), 0.0468 * np.sin(a), 0.0717),
+            _s(0.003, 0.0095, 0.0033),
+            _s(0.0468 * np.cos(a), 0.0468 * np.sin(a), 0.0717),
             _quat(_rot("z", a)),
         )
     _look(plant, "stem_vis", STEM_GREEN, "plant_main_stem", pos=(0, 0, STEM_BASE))
@@ -433,7 +487,7 @@ def _add_plant(spec, label=False):
     for part, rgba in (("petals", FLOWER_COLOURS[0][1]), ("centre", FLOWER_CENTRE), ("sepals", STEM_GREEN)):
         _look(plant, f"flower_{part}", rgba, f"plant_flower_{part}", pos=(0, 0, top))
     tilt = _rot("y", np.radians(15))  # the head leans 15 degrees toward the plant's +x
-    _solid(plant, "flower_col", "cylinder", (0.034, 0.011), [0, 0, top] + tilt @ [0, 0, 0.011], _quat(tilt))
+    _solid(plant, "flower_col", "cylinder", _s(0.034, 0.011), [0, 0, top] + tilt @ [0, 0, _s(0.011)], _quat(tilt))
     if label:
         _solid(plant, "label_col", "box", LABEL_HALF, density=800)
         _look(plant, "label_face", LABEL_RGBA["white"], gtype="box", size=(0.0006, LABEL_HALF[1], LABEL_HALF[2]))
@@ -441,17 +495,19 @@ def _add_plant(spec, label=False):
             plant, "label_back", LABEL_BACK, gtype="box", size=(0.0006, LABEL_HALF[1] + 0.0004, LABEL_HALF[2] + 0.0004)
         )
     for k in range(MAX_SHOOTS):
-        _solid(plant, f"stub{k}_col", "capsule", (SHOOT_R, 0.005))
-        _look(plant, f"stub{k}_vis", STEM_GREEN, gtype="capsule", size=(SHOOT_R, 0.005))
+        _solid(plant, f"stub{k}_col", "capsule", (SHOOT_R, _s(0.005)))
+        _look(plant, f"stub{k}_vis", STEM_GREEN, gtype="capsule", size=(SHOOT_R, _s(0.005)))
     for k in range(MAX_SHOOTS):
         shoot = wb.add_body(name=f"shoot{k}", pos=[2.0 + 0.3 * k, -2.5, -0.75])
         shoot.add_freejoint()
-        _solid(shoot, f"shoot{k}_col", "capsule", (SHOOT_R, 0.03), (0, 0, 0.01), density=500, conaffinity=1)
-        _look(shoot, f"shoot{k}_vis", STEM_GREEN, gtype="capsule", size=(SHOOT_R, 0.03), pos=(0, 0, 0.01))
+        _solid(shoot, f"shoot{k}_col", "capsule", (SHOOT_R, _s(0.03)), (0, 0, _s(0.01)), density=500, conaffinity=1)
+        _look(shoot, f"shoot{k}_vis", STEM_GREEN, gtype="capsule", size=(SHOOT_R, _s(0.03)), pos=(0, 0, _s(0.01)))
         for j in range(2):  # leaves: a thin box under each blade; solid to the arm, the table and the plant, but
             # not to each other (contype 2, conaffinity 1)
             _look(shoot, f"shoot{k}_leaf{j}", LEAF_GREEN, "plant_leaf")
-            _solid(shoot, f"shoot{k}_leaf{j}_col", "box", (0.019, 0.008, 0.0015), density=300, contype=2, conaffinity=1)
+            _solid(
+                shoot, f"shoot{k}_leaf{j}_col", "box", _s(0.019, 0.008, 0.0015), density=300, contype=2, conaffinity=1
+            )
         exclude = spec.add_exclude()
         exclude.bodyname1, exclude.bodyname2 = "plant", f"shoot{k}"
         weld = spec.add_equality()
@@ -472,7 +528,9 @@ def build_model(
     `plant`: add the plant stand and the potted plant of the pruning tasks. `label`: with `plant`, also the card of
     the reasoning tasks. `scenarios`: scenarios.Scenario instances whose build() changes the model. `aim`: add the
     dots, buttons and small cubes of the aim range (aim.py); "avoid": also the obstacles of the avoidance drills."""
-    spec = mujoco.MjSpec.from_file(str(PANDA_XML))
+    if aim and ARM_KIND != "panda":
+        raise ValueError("the aim range and the avoidance drills are built for the Panda only (PICKUP_ARM=panda)")
+    spec = robot_lib.load_spec(_look_at_quat)  # the arm, its tool site and wrist camera (robot.py)
     spec.option.timestep = TIMESTEP
     spec.option.impratio = 10
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
@@ -501,6 +559,10 @@ def build_model(
         mesh.file = str(ASSETS / "meshes" / f"{name}.obj")
         if name == "plant_leaf":
             mesh.scale = [LEAF_SCALE] * 3
+        elif name in PLANT_MESHES:
+            mesh.scale = [SCALE] * 3
+        elif name != "table_top":
+            mesh.scale = [OBJECT_SCALE] * 3
 
     wb = spec.worldbody
     wb.add_light(pos=[0.4, -0.3, 1.6], dir=[0, 0.15, -1], diffuse=[0.5, 0.5, 0.5], castshadow=True)
@@ -531,7 +593,7 @@ def build_model(
     if plant:
         table.conaffinity = 3  # fallen leaves (contype 2) rest on it
     wb.add_camera(
-        name="front", pos=[1.15, -0.55, 0.62], quat=_look_at_quat([1.15, -0.55, 0.62], [0.42, 0.0, 0.10]), fovy=45
+        name="front", pos=list(FRONT_CAMERA_POS), quat=_look_at_quat(FRONT_CAMERA_POS, FRONT_CAMERA_AIM), fovy=45
     )
 
     for i in range(MAX_LEAVES):  # moved into place at reset by tasks that use them, parked out of view otherwise
@@ -545,11 +607,6 @@ def build_model(
             group=2,
         )
 
-    hand = spec.body("hand")
-    hand.add_site(name="tcp", pos=[0, 0, 0.1034], size=[0.004, 0.004, 0.004], rgba=[0, 0, 0, 0])
-    hand.add_camera(
-        name="wrist", pos=[0.075, 0, 0.035], quat=_look_at_quat([0.075, 0, 0.035], [0, 0, 0.17], up=(1, 0, 0)), fovy=80
-    )
 
     geom_types = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
@@ -638,8 +695,8 @@ def build_model(
 
 class PickupEnv:
     camera_names = ("front", "wrist")
-    state_dim = 8
-    action_dim = 8
+    state_dim = NJ + 1  # the arm's joints and the jaws' opening
+    action_dim = NJ + 1  # the arm's joint targets and the gripper command
 
     def __new__(cls, task: str = "pick_cube", *args, **kwargs):
         """An aim-range task (TASKS entry `aim`) gets its own environment, aim.AimEnv."""
@@ -670,11 +727,13 @@ class PickupEnv:
         an episode does not depend on the ones the environment ran before it. Off by default, so that datasets and
         evaluations made before stay reproducible."""
         assert task in TASKS, f"unknown task {task}; choose from {list(TASKS)}"
+        if ARM_KIND != "panda" and TASKS[task].get("cut"):
+            raise ValueError(f"{task} cuts flower stems with the Panda; with the AR4 use grasp_stem (a grip)")
         self.task = task
         self.leaf_fix = leaf_fix
         self.park_reset = park_reset
         self.image_size = image_size
-        self.max_steps = max_steps if max_steps is not None else TASKS[task].get("max_steps", 200)
+        self.max_steps = max_steps if max_steps is not None else int(TASKS[task].get("max_steps", 200) * EPISODE_SCALE)
         self._max_steps_given = max_steps  # reasoning tasks: else the episode limit is set per episode, by kind
         self.cut_task = bool(TASKS[task].get("cut"))
         self.plant_task = bool(TASKS[task].get("plant"))
@@ -707,13 +766,16 @@ class PickupEnv:
         )
         self.data = mujoco.MjData(self.model)
         self.renderer = mujoco.Renderer(self.model, image_size, image_size)
-        self.tcp_id = self.model.site("tcp").id
-        self.ctrl_lo = self.model.actuator_ctrlrange[:7, 0].copy()
-        self.ctrl_hi = self.model.actuator_ctrlrange[:7, 1].copy()
+        self.robot = robot_lib.Robot(self.model)  # joints, gripper and tool site of the arm in use (robot.py)
+        self.nj = self.robot.nj
+        self.tcp_id = self.robot.tcp_id
+        self.ctrl_lo = self.model.actuator_ctrlrange[: self.nj, 0].copy()
+        self.ctrl_hi = self.model.actuator_ctrlrange[: self.nj, 1].copy()
+        self.grip_errors: dict[str, dict] = {}  # each grip of this episode: its error (grip_error), by target
         self.obj_qadr = {n: self.model.joint(self.model.body(n).jntadr[0]).qposadr[0] for n in OBJECTS}
         self.obj_vadr = {n: self.model.joint(self.model.body(n).jntadr[0]).dofadr[0] for n in OBJECTS}
         self.leaf_mocap = [int(self.model.body(f"leaf{i}").mocapid[0]) for i in range(MAX_LEAVES)]
-        self.finger_bodies = (self.model.body("left_finger").id, self.model.body("right_finger").id)
+        self.finger_bodies = self.robot.finger_bodies  # the bodies of the two jaws' pads (fingers)
         self.obj_body = {n: self.model.body(n).id for n in OBJECTS}
         # cut_stem: each flower's top part, its weld, and its two stem pieces (resized at a cut)
         self.stems = [n for n in OBJECTS if self.cut_task and OBJECTS[n].get("grasp") == "side"]
@@ -764,11 +826,14 @@ class PickupEnv:
         rng = np.random.default_rng(seed)
         m, d = self.model, self.data
         mujoco.mj_resetData(m, d)
-        q0 = HOME_Q + rng.normal(0, 0.03, 7)
-        d.qpos[:7] = q0
-        d.qpos[7:9] = 0.04
-        d.ctrl[:7] = q0
-        d.ctrl[7] = 255.0
+        nj = self.nj
+        q0 = HOME_Q + rng.normal(0, 0.03, nj)
+        d.qpos[:nj] = q0
+        d.qpos[nj : nj + 2] = self.robot.jaw_q(1.0)
+        d.ctrl[:nj] = q0
+        d.ctrl[nj] = self.robot.gripper_ctrl(1.0)
+        self.grip_target = 1.0  # the gripper command in force (1 open, 0 shut)
+        self.grip_errors = {}
 
         cfg = TASKS[self.task]
         if self.plant_task:
@@ -791,7 +856,7 @@ class PickupEnv:
             if name in self.active:
                 for _ in range(200):
                     xy = np.array([rng.uniform(*SPAWN_X), rng.uniform(*SPAWN_Y)])
-                    if all(np.linalg.norm(xy - p) > 0.11 for p in placed):
+                    if all(np.linalg.norm(xy - p) > SPAWN_GAP for p in placed):
                         break
                 placed.append(xy)
                 yaw = rng.uniform(-np.pi, np.pi)
@@ -816,7 +881,7 @@ class PickupEnv:
         for _ in range(100):  # let objects settle
             mujoco.mj_step(m, d)
         self.rest_z = {n: float(d.qpos[self.obj_qadr[n] + 2]) for n in self.active}
-        self.last_action = np.concatenate([d.ctrl[:7], [1.0]]).astype(np.float32)
+        self.last_action = np.concatenate([d.ctrl[:nj], [1.0]]).astype(np.float32)
         self.steps = 0
         self.lift_count = 0
         return self.get_obs()
@@ -824,8 +889,10 @@ class PickupEnv:
     # ------------------------------------------------------------------- step
     def step(self, action):
         action = np.asarray(action, dtype=np.float64)
-        self.data.ctrl[:7] = np.clip(action[:7], self.ctrl_lo, self.ctrl_hi)
-        self.data.ctrl[7] = 255.0 * float(np.clip(action[7], 0.0, 1.0))
+        nj = self.nj
+        self.data.ctrl[:nj] = np.clip(action[:nj], self.ctrl_lo, self.ctrl_hi)
+        self.grip_target = float(np.clip(action[nj], 0.0, 1.0))
+        grip_ctrl, grip_step = self.robot.gripper_ctrl(self.grip_target), self.robot.gripper_ctrl_rate * TIMESTEP
         # pruning: the next shoot is named once the step after a cut begins (named shoots: the named one stays named;
         # reasoning tasks: the next shoot of those to cut)
         # (a scenario that gives an order sets self.targets on a pruning task as well)
@@ -840,10 +907,12 @@ class PickupEnv:
                 self._drive_turntable()
             if self.scenarios:
                 self._scenario_call("substep")
+            # the gripper's servo moves toward the command at its own speed (robot.Robot.gripper_ctrl_rate)
+            self.data.ctrl[nj] += np.clip(grip_ctrl - self.data.ctrl[nj], -grip_step, grip_step)
             mujoco.mj_step(self.model, self.data)
             if self.plant_task:
                 self._check_damage()
-        self.last_action = np.concatenate([self.data.ctrl[:7], [self.data.ctrl[7] / 255.0]]).astype(np.float32)
+        self.last_action = np.concatenate([self.data.ctrl[:nj], [self.gripper_command()]]).astype(np.float32)
         self.steps += 1
         if self.scenarios:
             self._scenario_call("after_step")
@@ -914,9 +983,9 @@ class PickupEnv:
         R = d.site_xmat[self.tcp_id].reshape(3, 3)
         base = self.object_pos(name)
         rel = R.T @ (np.array([base[0], base[1], tcp[2]]) - tcp)  # the stem's axis at the gripper's height, hand frame
-        opening = float(self.state()[7]) * 0.08
-        between = abs(rel[1]) < opening / 2 and abs(rel[2]) < 0.015
-        closed = self.data.ctrl[7] < 0.5 * 255
+        opening = self.robot.jaw_width(self.robot.opening(d.qpos))
+        between = abs(rel[1]) < opening / 2 and self._within_depth(rel[2], OBJECTS[name]["collision"][1][1][0])
+        closed = self.gripper_command() < 0.5
         adr = self.obj_qadr[name]
         x, y = d.qpos[adr + 4], d.qpos[adr + 5]
         upright = 1 - 2 * (x * x + y * y) > np.cos(np.radians(20))  # the body's z axis against the world's
@@ -937,11 +1006,12 @@ class PickupEnv:
     def set_arm(self, q):
         """Put the arm in joint configuration `q` at rest, holding it (used to start an episode somewhere
         other than the home pose). Returns the new observation."""
-        self.data.qpos[:7] = q
-        self.data.qvel[:9] = 0
-        self.data.ctrl[:7] = q
+        nj = self.nj
+        self.data.qpos[:nj] = q
+        self.data.qvel[: nj + 2] = 0
+        self.data.ctrl[:nj] = q
         mujoco.mj_forward(self.model, self.data)
-        self.last_action = np.concatenate([self.data.ctrl[:7], [self.data.ctrl[7] / 255.0]]).astype(np.float32)
+        self.last_action = np.concatenate([self.data.ctrl[:nj], [self.gripper_command()]]).astype(np.float32)
         return self.get_obs()
 
     def _place_leaves(self, rng, placed, count):
@@ -1021,7 +1091,7 @@ class PickupEnv:
         self.turntable = m.actuator("turntable").id
         self.petals_geom, self.stem_geom = m.geom("flower_petals").id, m.geom("stem_col").id
         self.flower_geom = m.geom("flower_col").id
-        root = m.body("link0").id
+        root = m.body(self.robot.root).id
         self.robot_bodies = np.array([b for b in range(m.nbody) if m.body_rootid[b] == root])
         self.shoot_names = [f"shoot{k}" for k in range(MAX_SHOOTS)]
         for n in self.shoot_names:
@@ -1151,7 +1221,7 @@ class PickupEnv:
             m.geom_pos[vis], m.geom_quat[vis] = pos + R @ m.mesh_pos[mid], _quat(R @ Rm.reshape(3, 3))
         else:
             m.geom_pos[vis], m.geom_quat[vis] = pos, _quat(R)
-        m.geom_pos[col], m.geom_quat[col] = pos + R @ [0.028, 0, 0.002], _quat(R)
+        m.geom_pos[col], m.geom_quat[col] = pos + R @ np.array(_s(0.028, 0, 0.002)), _quat(R)
 
     def _name_shoot(self, seed, target_index=None):
         """Named shoots: choose the shoot to cut and phrase the instruction, from a stream of their own, so that the
@@ -1184,7 +1254,7 @@ class PickupEnv:
         self.label_azimuth = float(rng.uniform(-np.pi, np.pi)) if self.label_colour else 0.0
         self._place_label()
         if self._max_steps_given is None:
-            self.max_steps = reasoning.MAX_STEPS[kind]
+            self.max_steps = int(reasoning.MAX_STEPS[kind] * EPISODE_SCALE)
 
     def _place_label(self):
         """The card, facing `label_azimuth` (plant frame), or parked inside the pot (hidden, not colliding)."""
@@ -1334,12 +1404,13 @@ class PickupEnv:
         _, d = self.shoot_axis(name)
         return float(np.arctan2(d[1], d[0]))
 
-    def _segment_held(self, bodies, a, d, s_range):
-        """The jaws hold a stem segment (axis from `a` along unit `d`): the gripper is commanded shut, the axis
-        passes between the fingers within the fingertips' depth at a point s in `s_range` along it, the segment
-        crosses the jaws (not along the closing axis), and a finger touches one of `bodies`."""
+    def _segment_held(self, bodies, a, d, s_range, both=False, radius=SHOOT_R):
+        """The jaws hold a stem segment (axis from `a` along unit `d`, `radius` thick): the gripper is commanded shut,
+        the axis passes between the jaws within the pads' depth at a point s in `s_range` along it, the segment crosses
+        the jaws (not along the closing axis), and a jaw pad touches one of `bodies` (`both`: each of the two pads
+        does: a grip)."""
         d_ = self.data
-        if d_.ctrl[7] >= 0.5 * 255:
+        if self.gripper_command() >= 0.5:
             return False
         tcp = self.tcp_pos()
         R = d_.site_xmat[self.tcp_id].reshape(3, 3)
@@ -1347,24 +1418,47 @@ class PickupEnv:
         if not s_range[0] <= s <= s_range[1]:
             return False
         rel = R.T @ (a + s * d - tcp)
-        opening = float(self.state()[7]) * 0.08
-        if abs(rel[1]) >= opening / 2 or abs(rel[2]) >= 0.015 or abs(d @ R[:, 1]) > np.cos(np.radians(45)):
+        width = self.robot.jaw_width(self.robot.opening(d_.qpos))
+        if abs(rel[1]) >= width / 2 or not self._within_depth(rel[2], radius) or abs(d @ R[:, 1]) > np.cos(np.radians(45)):
             return False
+        touching = self.pads_touching(bodies)
+        return len(touching) == 2 if both else bool(touching)
+
+    def pads_touching(self, bodies):
+        """The jaw pads (finger bodies) that touch any of `bodies` now."""
+        d_ = self.data
         n = d_.ncon
         b1 = self.model.geom_bodyid[d_.contact.geom1[:n]]
         b2 = self.model.geom_bodyid[d_.contact.geom2[:n]]
-        fingers = np.array(self.finger_bodies)
-        return bool(
-            np.any(np.isin(b1, fingers) & np.isin(b2, bodies)) or np.any(np.isin(b2, fingers) & np.isin(b1, bodies))
-        )
+        return {
+            f
+            for f in self.finger_bodies
+            if np.any((b1 == f) & np.isin(b2, bodies)) or np.any((b2 == f) & np.isin(b1, bodies))
+        }
+
+    def _within_depth(self, depth, radius):
+        """Is something `radius` thick, `depth` along the tool axis from the tcp, within the jaw pads' reach along it?
+        (The Panda: 15 mm either way, its fingertips' pads; the AR4: the pads' extent, from the model.)"""
+        lo, hi = self.robot.pad_depth
+        return lo - radius < depth < hi + radius
+
+    def gripper_command(self):
+        """The gripper command (1 open, 0 shut) in force: the last action's (the servo may still be on its way)."""
+        return self.grip_target
+
+    @property
+    def gripped(self):
+        """The shoots gripped (and pinched off) this episode: env.cut under its user-facing name."""
+        return self.cut
 
     def holds_shoot(self, name):
+        """A grip of shoot `name`: shut on it inside its grip zone, both pads on it."""
         a, d = self.shoot_axis(name)
-        return self._segment_held([self.obj_body[name]], a, d, CUT_ZONE)
+        return self._segment_held([self.obj_body[name]], a, d, CUT_ZONE, both=True)
 
     def holds_main_stem(self):
         a, d = self.stem_axis()
-        return self._segment_held([self.plant_body], a, d, (0.0, self.stem_h))
+        return self._segment_held([self.plant_body], a, d, (0.0, self.stem_h), radius=STEM_R)
 
     def _check_damage(self):
         """After every physics step: the robot touching the flower head damages the plant at once; the normal force
@@ -1393,6 +1487,7 @@ class PickupEnv:
         s = float(np.clip((self.tcp_pos() - a) @ d, *CUT_ZONE))
         end = CUT_GAP + SHOOT_R  # the capsules' caps end CUT_GAP from the cut, so the pieces never overlap
         self.shoots[name]["cut_s"] = s
+        self.grip_errors[name] = grip_error(self, name)  # where the jaws were, before the piece comes free
         self._shape_shoot(name, s - end, s + end)
         self.data.eq_active[self.shoot_weld[name]] = 0
         self.cut.add(name)
@@ -1422,7 +1517,7 @@ class PickupEnv:
                 success=success,
                 lifted=held + (["stem"] if stem_held else []),
                 wrong_object=bool(wrong),
-                cut=sorted(self.cut),
+                gripped=sorted(self.cut),
                 damaged=self.damaged,
                 wrong_shoots=wrong,
             )
@@ -1435,7 +1530,7 @@ class PickupEnv:
                 success=success,
                 lifted=held + (["stem"] if stem_held else []),
                 wrong_object=bool(wrong),
-                cut=sorted(self.cut),
+                gripped=sorted(self.cut),
                 damaged=self.damaged,
                 wrong_shoots=wrong,
             )
@@ -1446,7 +1541,7 @@ class PickupEnv:
             success=success,
             lifted=held + (["stem"] if stem_held else []),
             wrong_object=self.damaged is not None,
-            cut=sorted(self.cut),
+            gripped=sorted(self.cut),
             damaged=self.damaged,
         )
         return self.get_obs(), done, info
@@ -1465,7 +1560,7 @@ class PickupEnv:
 
     def state(self):
         d = self.data
-        return np.concatenate([d.qpos[:7], [(d.qpos[7] + d.qpos[8]) / 0.08]]).astype(np.float32)
+        return np.concatenate([d.qpos[: self.nj], [self.robot.opening(d.qpos)]]).astype(np.float32)
 
     def render(self, camera: str, size: int | None = None):
         if size is not None and size != self.image_size:
@@ -1485,3 +1580,33 @@ class PickupEnv:
 
     def close(self):
         self.renderer.close()
+
+
+def grip_error(env, name) -> dict:
+    """Where the jaws' centre is against the intended grip point of shoot `name` (on its axis as grown, CUT_MID out from
+    the main stem's axis), in mm: in all (error_mm); along the shoot (along_mm, + outward); across it, split into height
+    (z_mm: at right angles to the shoot in its vertical plane, + up) and lateral (lat_mm: level and at right angles to
+    it); and the same offset in the hand's frame: along the closing jaws (jaws_mm), across them (side_mm) and the way
+    the hand points (depth_mm)."""
+    a, d = env.shoot_axis(name)
+    v = env.tcp_pos() - (a + d * CUT_MID)
+    along = float(v @ d)
+    across = v - along * d
+    b1 = np.cross(d, [0.0, 0.0, 1.0])
+    b1 = b1 / np.linalg.norm(b1) if np.linalg.norm(b1) > 1e-6 else np.array([0.0, 1.0, 0.0])
+    b2 = np.cross(b1, d)
+    b2 /= np.linalg.norm(b2)
+    h = env.data.site_xmat[env.tcp_id].reshape(3, 3).T @ across
+
+    def mm(x):
+        return round(1000 * float(x), 1)
+
+    return dict(
+        error_mm=mm(np.linalg.norm(v)),
+        along_mm=mm(along),
+        z_mm=mm(across @ b2),
+        lat_mm=mm(across @ b1),
+        jaws_mm=mm(h[1]),
+        side_mm=mm(h[0]),
+        depth_mm=mm(h[2]),
+    )

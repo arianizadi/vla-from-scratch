@@ -40,7 +40,7 @@ LOCK_DAMPING = 1e4  # N m s / rad on the plate's hinge: the plate does not turn 
 # The expert's cut points, metres along a shoot from the main stem's axis (the cut zone is CUT_ZONE, 20 to 50 mm): first
 # the existing expert's draw (31 to 39 mm), then farther out, where a steep shoot leaves more room from the stem; at
 # most 8 mm short of the zone's end, which the hand overshoots by up to 5 mm on a shoot pointing down (it sags)
-CUT_S = (0.035, 0.042)
+CUT_S = (0.035 * E.SCALE, 0.042 * E.SCALE)
 
 
 GROUND_MARGIN = 0.025  # metres from the table, the stand and the plate: the arm sags and lags low down
@@ -101,7 +101,11 @@ def stem_clear_of_jaws(env):
         rel = R.T @ (base + s * up - pos)
         width = arm_for(env).jaw_width(opening)
         crossing = abs(up @ R[:, 1]) <= np.cos(np.radians(45))
-        return not (crossing and abs(rel[1]) < width / 2 + STEM_CLEAR and abs(rel[2]) < 0.015 + STEM_CLEAR)
+        lo, hi = env.robot.pad_depth
+        deep = lo - E.STEM_R - STEM_CLEAR < rel[2] < hi + E.STEM_R + STEM_CLEAR
+        # across the pads' width (the tool's x): the AR4's pads are 20 mm wide, the stem beyond them is not held
+        wide = env.robot.kind == "panda" or abs(rel[0]) < arm_for(env).pad_half_width() + E.STEM_R + STEM_CLEAR
+        return not (crossing and abs(rel[1]) < width / 2 + STEM_CLEAR and deep and wide)
 
     return ok
 
@@ -161,15 +165,16 @@ def shoot_tip_clear(env, name, stem_h=E.STEM_H):
     """Is the outer end of shoot `name` (with its leaves' reach, about 6 cm beyond) clear of the pot and soil below and
     of the flower above? A rough check in the plant's frame."""
     s = env.shoots[name]
-    tip = s["origin"] + s["dir"] * (s["length"] + 0.03)
+    k = E.SCALE
+    tip = s["origin"] + s["dir"] * (s["length"] + 0.03 * k)
     r = np.linalg.norm(tip[:2])
-    soil = 0.0685 + 0.012
-    if tip[2] < soil + 0.02 and r < 0.06:
+    soil = (0.0685 + 0.012) * k
+    if tip[2] < soil + 0.02 * k and r < 0.06 * k:
         return False
     top = E.STEM_BASE + stem_h
-    if tip[2] > top - 0.035 and r < 0.06:
+    if tip[2] > top - 0.035 * k and r < 0.06 * k:
         return False
-    return tip[2] > 0.02
+    return tip[2] > 0.02 * k
 
 
 class Reach(Scenario):
@@ -271,34 +276,16 @@ class Reach(Scenario):
     def result(self, env, done, info):
         for n in env.cut:
             if n not in self.checks:
-                self.checks[n] = dict(cut_error(env, n), ok=bool(self.cut_ok(env, n)))
+                self.checks[n] = dict(env.grip_errors.get(n) or grip_error(env, n), ok=bool(self.cut_ok(env, n)))
         bad = sorted(n for n, c in self.checks.items() if not c["ok"])
         if bad:
-            info = dict(info, success=False, cut_off_band=bad)
+            info = dict(info, success=False, grip_off_band=bad)
             done = True
-        return done, dict(info, cut_checks={n: dict(c) for n, c in self.checks.items()})
+        return done, dict(info, grip_checks={n: dict(c) for n, c in self.checks.items()})
 
 
-def cut_error(env, name) -> dict:
-    """Where the jaws' centre is against shoot `name`'s axis as grown, in mm: along the shoot from the main stem's axis;
-    across it, split into height (z: along b2, at right angles to the shoot in its vertical plane, + up) and lateral
-    (lat: along b1, level and at right angles to the shoot); and the same offset in the hand's frame (cut_diag.py's):
-    along the closing jaws (jaws), across them (side) and the way the hand points (depth)."""
-    from .arm import segment_frame
-
-    a, d = env.shoot_axis(name)
-    v = env.tcp_pos() - a
-    along = float(v @ d)
-    v = v - along * d
-    b1, b2 = segment_frame(d)
-    h = env.data.site_xmat[env.tcp_id].reshape(3, 3).T @ v
-
-    def mm(x):
-        return round(1000 * float(x), 1)
-
-    return dict(
-        along_mm=mm(along), z_mm=mm(v @ b2), lat_mm=mm(v @ b1), jaws_mm=mm(h[1]), side_mm=mm(h[0]), depth_mm=mm(h[2])
-    )
+grip_error = E.grip_error  # where the jaws' centre was at a grip, from the intended grip point (env.grip_error)
+cut_error = grip_error  # (its Panda-era name)
 
 
 def _prune_shape(env, rng, tries):
@@ -341,8 +328,9 @@ class Locked(Reach):
 
 # ----------------------------------------------------------------------------------------------- R2 height spread
 STEM_SCALES = (0.8, 0.9, 1.0, 1.1, 1.2)  # the main stem's length against prune's (STEM_H, 24 cm): 19 to 29 cm
-LOWEST, BELOW_FLOWER = 0.03, 0.065  # metres: the lowest shoot above the stem's base, the highest below its top
-HEIGHT_BAND = 0.010  # metres: a cut counts with the jaws' centre this near the shoot's axis in height
+LOWEST, BELOW_FLOWER = 0.03 * E.SCALE, 0.065 * E.SCALE  # metres: the lowest shoot above the stem's base, the highest below its top
+HEIGHT_BAND = 0.010  # metres: a grip counts with the jaws' centre this near the shoot's axis in height (not scaled:
+# a precision)
 
 
 class Heights(Reach):
@@ -415,7 +403,8 @@ class Heights(Reach):
         return dict(stem_scale=k, heights_m=heights, azimuths_deg=np.degrees(az))
 
     def cut_ok(self, env, name):
-        return abs(cut_error(env, name)["z_mm"]) <= 1000 * HEIGHT_BAND
+        err = env.grip_errors.get(name) or grip_error(env, name)
+        return abs(err["z_mm"]) <= 1000 * HEIGHT_BAND
 
 
 # --------------------------------------------------------------------------------------- R5 a height in the instruction
@@ -458,7 +447,7 @@ class HeightNamed(Heights):
         done, info = super().result(env, done, info)
         wrong = sorted(n for n in env.cut if n not in env.targets)
         success = env.damaged is None and not wrong and all(n in env.cut for n in env.targets)
-        success = success and not info.get("cut_off_band")
+        success = success and not info.get("grip_off_band")
         done = done or success or bool(wrong) or env.damaged is not None or env.steps >= env.max_steps
         return done, dict(
             info, success=success, wrong_object=bool(wrong) or env.damaged is not None, wrong_shoots=wrong
@@ -467,7 +456,7 @@ class HeightNamed(Heights):
 
 # ------------------------------------------------------------------------------------------------ R3 pitched shoots
 PITCH = (np.radians(40), np.radians(60))  # the shoots' elevation, up or down (prune: 15 to 35 degrees, up)
-PITCH_HEIGHTS = (0.05, 0.17)  # metres above the stem's base
+PITCH_HEIGHTS = (0.05 * E.SCALE, 0.17 * E.SCALE)  # metres above the stem's base
 
 
 class Pitched(Reach):
@@ -496,9 +485,9 @@ class Pitched(Reach):
 
 
 # ---------------------------------------------------------------------------------------- R4 blocked above or below
-BLOCK_LEAF = (0.040, 0.022, 0.0015)  # semi-axes of the blocking leaf's blade (an ellipsoid): along, across, thick
-BLOCK_FROM = 0.015  # metres out along the shoot where the blade starts (it then covers the whole cut zone)
-BLOCK_GAP = (0.024, 0.027)  # metres from the shoot's axis to the near face of the blade
+BLOCK_LEAF = (0.040 * E.SCALE, 0.022 * E.SCALE, 0.0015)  # semi-axes of the blocking leaf's blade (an ellipsoid): along, across, thick
+BLOCK_FROM = 0.015 * E.SCALE  # metres out along the shoot where the blade starts (it then covers the whole cut zone)
+BLOCK_GAP = (0.024 * E.SCALE, 0.027 * E.SCALE)  # metres from the shoot's axis to the near face of the blade
 BLOCK_RGBA = (0.16, 0.46, 0.12, 1)
 
 

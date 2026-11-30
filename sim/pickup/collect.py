@@ -3,7 +3,8 @@
 The layout (meta/info.json, meta/episodes.jsonl, meta/tasks.jsonl, data/chunk-000/episode_*.parquet
 with inline JPEG image columns) is what vla_foundry's `--type lerobot` preprocessing converter reads.
 
-Per-frame columns: front, wrist (JPEG bytes), state [8], action [8], plus LeRobot bookkeeping.
+Per-frame columns: front, wrist (JPEG bytes), state and action (the arm's joints and the gripper: 7 for the AR4, 8 for
+the Panda), plus LeRobot bookkeeping.
 action[t] is the command applied after observing frame t.
 
   python -m sim.pickup.collect --task pick_cube --episodes 200 --out data/lerobot/pick_cube
@@ -46,7 +47,8 @@ from PIL import Image
 
 from . import reasoning
 from .disturb import Disturbance
-from .env import CONTROL_HZ, CUT_MID, REACH_AZIMUTH, TASKS, PickupEnv
+from . import robot as ROBOT
+from .env import CONTROL_HZ, CUT_MID, NJ, REACH_AZIMUTH, SCALE, SHIFT, TASKS, PickupEnv
 from .eval import connect, infer_request
 from .expert import ScriptedExpert, clear_start, random_start
 from .notes import NoteWriter, SubgoalWriter, note_columns
@@ -112,7 +114,7 @@ class Drift:
                 return self._found("overturn", name)
         if self.cut_prob > 0 and name not in self.decided:
             a, d = env.shoot_axis(name)
-            if np.linalg.norm(env.tcp_pos() - (a + d * 0.035)) < CUT_NEAR and float(obs["state"][7]) > 0.3:
+            if np.linalg.norm(env.tcp_pos() - (a + d * CUT_MID)) < CUT_NEAR and float(obs["state"][-1]) > 0.3:
                 self.decided.add(name)
                 if self.rng.random() < self.cut_prob:
                     return self._found("cut", name)
@@ -326,7 +328,7 @@ class ActionNoise:
     episode's seed, so a dataset can be rebuilt."""
 
     CORR = 0.9
-    ARM = 7
+    ARM = NJ  # the arm's joints (not the gripper)
 
     def __init__(self, seed: int, sigma: float, quiet: float = 0.0):
         self.sigma, self.rng, self.offset = sigma, np.random.default_rng([seed, 13]), np.zeros(self.ARM)
@@ -338,7 +340,7 @@ class ActionNoise:
         expert still cuts where it aims and the frames before show the arm brought back onto its line of approach."""
         if self.quiet <= 0 or not env.plant_task:
             return False
-        if action[7] < 0.5:
+        if action[-1] < 0.5:
             return True
         tcp = env.tcp_pos()
         for name in env.active:
@@ -703,7 +705,11 @@ def main():
         f.writelines(json.dumps(dict(task_index=i, task=t)) + "\n" for t, i in tasks.items())
     info = dict(
         codebase_version="v2.0",
-        robot_type="franka_panda_mujoco",
+        robot_type=f"{ROBOT.ARM_KIND}_mujoco",
+        arm=ROBOT.ARM_KIND,
+        arm_model_sha256=ROBOT.model_digest(),  # the model file's hash: rerender.py checks it
+        scene_scale=SCALE,
+        scene_shift=SHIFT,
         sim_task=args.task,
         fps=CONTROL_HZ,
         total_episodes=len(episodes),
@@ -747,10 +753,8 @@ def main():
         features={
             "front": dict(dtype="image", shape=[224, 224, 3]),
             "wrist": dict(dtype="image", shape=[224, 224, 3]),
-            "state": dict(dtype="float32", shape=[8], names=["q1", "q2", "q3", "q4", "q5", "q6", "q7", "gripper_open"]),
-            "action": dict(
-                dtype="float32", shape=[8], names=["q1", "q2", "q3", "q4", "q5", "q6", "q7", "gripper_open"]
-            ),
+            "state": dict(dtype="float32", shape=[NJ + 1], names=[*(f"q{i + 1}" for i in range(NJ)), "gripper_open"]),
+            "action": dict(dtype="float32", shape=[NJ + 1], names=[*(f"q{i + 1}" for i in range(NJ)), "gripper_open"]),
         },
     )
     with open(out / "meta" / "info.json", "w") as f:

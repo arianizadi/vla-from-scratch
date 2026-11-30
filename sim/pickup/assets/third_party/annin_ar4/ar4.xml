@@ -1,0 +1,176 @@
+<!--
+  Annin Robotics AR4 (MK3) with the AR4 servo gripper, for MuJoCo.
+
+  Transcribed by hand from annin_ar4_description in ar4_ros_driver (MIT, see
+  LICENSE and README.md): ar_macro.xacro (links, joint frames, inertias),
+  config/mk3.yaml (joint limits) and ar_gripper_macro.xacro (gripper).
+  URDF rpy is extrinsic X-Y-Z, hence eulerseq="XYZ".
+
+  Changes from the URDF, all for simulation:
+  - position actuators on the six joints and the gripper (the real arm takes
+    joint targets from its controller);
+  - the second jaw follows the first through an equality constraint (URDF mimic);
+  - a "tcp" site between the fingertips and a generic wrist camera;
+  - each jaw's finger face as a box pad (left_jaw_pad, right_jaw_pad: 5 x 18 x 21 mm, measured from the jaw
+    meshes), the jaw meshes drawn only; the gripper command 0..1, 0 = open (28.8 mm), 1 = shut;
+  - links collide with the world and with each other, except the pairs whose hulls overlap (contact excludes);
+  - a "home" keyframe: the tool pointing straight down 30 cm out in front of the base and 20 cm up (a generic
+    pose, not a real arm's).
+  The joint frame is the URDF's, not a real arm's firmware frame.
+-->
+<mujoco model="ar4_mk3">
+  <compiler angle="radian" eulerseq="XYZ" meshdir="meshes" autolimits="true"/>
+
+  <default>
+    <default class="ar4">
+      <joint armature="0.05" damping="1.0" frictionloss="0.05"/>
+      <position kp="80" kv="4" forcerange="-40 40"/>
+      <default class="visual">
+        <geom type="mesh" contype="0" conaffinity="0" group="2" material="ar4_body"/>
+      </default>
+      <default class="collision">
+        <geom type="mesh" group="3" condim="4" friction="0.9 0.02 0.002" contype="1" conaffinity="1"/>
+      </default>
+      <default class="jaw">
+        <joint type="slide" axis="-1 0 0" range="0 0.014" armature="0.01" damping="2.0"/>
+      </default>
+    </default>
+  </default>
+
+  <asset>
+    <material name="ar4_body" rgba="0.82 0.82 0.80 1"/>
+    <material name="ar4_jaw" rgba="0.15 0.15 0.15 1"/>
+    <mesh name="base_link" file="ar4_mk3/base_link.STL"/>
+    <mesh name="link_1" file="ar4_mk3/link_1.STL"/>
+    <mesh name="link_2" file="ar4_mk3/link_2.STL"/>
+    <mesh name="link_3" file="ar4_mk3/link_3.STL"/>
+    <mesh name="link_4" file="ar4_mk3/link_4.STL"/>
+    <mesh name="link_5" file="ar4_mk3/link_5.STL"/>
+    <mesh name="link_6" file="ar4_mk3/link_6.STL"/>
+    <mesh name="gripper_base" file="ar4_gripper/gripper_base_link.stl"/>
+    <mesh name="gripper_jaw1" file="ar4_gripper/gripper_jaw1_link.stl"/>
+    <mesh name="gripper_jaw2" file="ar4_gripper/gripper_jaw2_link.stl"/>
+  </asset>
+
+  <worldbody>
+    <body name="base_link" childclass="ar4">
+      <inertial pos="-4.6941e-06 0.054174 0.038824" mass="0.7102"
+                fullinertia="0.0039943 0.0014946 0.0042554 3.697e-07 -5.7364e-08 -0.00036051"/>
+      <geom class="visual" mesh="base_link"/>
+      <geom class="collision" mesh="base_link"/>
+
+      <body name="link_1" euler="3.14159265 0 0">
+        <inertial pos="-0.022706 0.04294 -0.12205" mass="0.88065"
+                  fullinertia="0.0034 0.0041778 0.0027077 0.00042296 -0.00089231 0.0010848"/>
+        <joint name="joint_1" axis="0 0 1" range="-2.96706 2.96706"/>
+        <geom class="visual" mesh="link_1"/>
+        <geom class="collision" mesh="link_1"/>
+
+        <body name="link_2" pos="0 0.0642 -0.16977" euler="1.5708 0 -1.5708">
+          <inertial pos="0.064818 -0.11189 -0.038671" mass="0.57738"
+                    fullinertia="0.0047312 0.0020836 0.0056129 0.0022624 0.00032144 -0.00056569"/>
+          <joint name="joint_2" axis="0 0 -1" range="-0.733038 1.570796"/>
+          <geom class="visual" mesh="link_2"/>
+          <geom class="collision" mesh="link_2"/>
+
+          <body name="link_3" pos="0 -0.305 0.007" euler="0 0 3.1416">
+            <inertial pos="-0.00029765 -0.023661 -0.0019125" mass="0.1787"
+                      fullinertia="0.0001685 0.00012865 0.00020744 -2.7713e-05 5.6885e-06 2.9256e-05"/>
+            <joint name="joint_3" axis="0 0 -1" range="-1.553343 0.907571"/>
+            <geom class="visual" mesh="link_3"/>
+            <geom class="collision" mesh="link_3"/>
+
+            <body name="link_4" euler="1.5708 0 -1.5708">
+              <inertial pos="-0.0016798 -0.00057319 -0.074404" mass="0.34936"
+                        fullinertia="0.0030532 0.0031033 0.00022264 -1.8615e-05 -7.0047e-05 -2.3301e-05"/>
+              <joint name="joint_4" axis="0 0 -1" range="-3.14159 3.14159"/>
+              <geom class="visual" mesh="link_4"/>
+              <geom class="collision" mesh="link_4"/>
+
+              <body name="link_5" pos="0 0 -0.22263" euler="3.14159265 0 -1.5708">
+                <inertial pos="0.0015066 -1.3102e-05 -0.012585" mass="0.11562"
+                          fullinertia="5.5035e-05 8.2921e-05 5.2518e-05 -1.019e-08 -2.6243e-06 1.4437e-08"/>
+                <joint name="joint_5" axis="1 0 0" range="-1.832596 1.832596"/>
+                <geom class="visual" mesh="link_5"/>
+                <geom class="collision" mesh="link_5"/>
+
+                <body name="link_6" pos="0 0 0.041" euler="0 0 3.1416">
+                  <inertial pos="2.9287e-10 -1.6472e-09 0.0091432" mass="0.013863"
+                            fullinertia="1.3596e-06 1.7157e-06 2.4332e-06 3.0585e-13 5.7102e-14 6.3369e-09"/>
+                  <joint name="joint_6" axis="0 0 1" range="-3.14159 3.14159"/>
+                  <geom class="visual" mesh="link_6"/>
+                  <geom class="collision" mesh="link_6"/>
+                  <!-- tool point: 3 mm behind the fingertips (tip is 64.2 mm out along tool +z) -->
+                  <site name="tcp" pos="0 0 0.061175" size="0.004" rgba="1 0 0 0.6" group="4"/>
+                  <!-- generic wrist camera beside the gripper, looking along the tool axis -->
+                  <camera name="wrist" pos="0 0.055 0.02" xyaxes="-1 0 0 0 -0.34 0.94" fovy="60"/>
+
+                  <body name="gripper_base" euler="-1.5708 0 0">
+                    <inertial pos="-0.00073621 -0.02341392 -0.00435302" mass="0.08"
+                              fullinertia="2.375e-05 4.082e-05 4.254e-05 2e-08 -1.7e-07 -2.9e-07"/>
+                    <geom class="visual" mesh="gripper_base"/>
+                    <geom class="collision" mesh="gripper_base"/>
+
+                    <body name="gripper_jaw1" pos="0 -0.036 0">
+                      <inertial pos="-0.00435839 -0.00469536 0.00757141" mass="0.01"
+                                fullinertia="1.23e-06 1.15e-06 1.02e-06 -4e-08 1.2e-07 1.6e-07"/>
+                      <joint name="left_jaw" class="jaw"/>
+                      <geom class="visual" mesh="gripper_jaw1" material="ar4_jaw"/>
+                      <geom name="left_jaw_pad" type="box" pos="-0.0029 -0.01767 0" quat="0.70711 0.70711 0 0"
+                            size="0.0025 0.009 0.0105" group="3" condim="6" friction="1.3 0.02 0.002"/>
+                    </body>
+                    <body name="gripper_jaw2" pos="0 -0.036 0" euler="0 -3.14159265 0">
+                      <inertial pos="-0.00423971 -0.00491236 0.00814582" mass="0.01"
+                                fullinertia="1.18e-06 1.1e-06 1.01e-06 -4e-08 1.3e-07 1.3e-07"/>
+                      <joint name="right_jaw" class="jaw"/>
+                      <geom class="visual" mesh="gripper_jaw2" material="ar4_jaw"/>
+                      <geom name="right_jaw_pad" type="box" pos="-0.0029 -0.01767 0" quat="0 0 -0.70711 0.70711"
+                            size="0.0025 0.009 0.0105" group="3" condim="6" friction="1.3 0.02 0.002"/>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+
+  <equality>
+    <joint joint1="right_jaw" joint2="left_jaw" polycoef="0 1 0 0 0"/>
+  </equality>
+
+  <contact>
+    <exclude body1="base_link" body2="link_1"/>
+    <exclude body1="base_link" body2="link_2"/>
+    <exclude body1="link_1" body2="link_2"/>
+    <exclude body1="link_1" body2="link_3"/>
+    <exclude body1="link_2" body2="link_3"/>
+    <exclude body1="link_2" body2="link_4"/>
+    <exclude body1="link_3" body2="link_4"/>
+    <exclude body1="link_3" body2="link_5"/>
+    <exclude body1="link_4" body2="link_5"/>
+    <exclude body1="link_4" body2="link_6"/>
+    <exclude body1="link_5" body2="link_6"/>
+    <exclude body1="link_5" body2="gripper_base"/>
+    <exclude body1="gripper_jaw1" body2="gripper_jaw2"/>
+  </contact>
+
+  <actuator>
+    <position class="ar4" name="joint_1_ctrl" joint="joint_1" ctrlrange="-2.96706 2.96706" kp="1500" kv="60"/>
+    <position class="ar4" name="joint_2_ctrl" joint="joint_2" ctrlrange="-0.733038 1.570796" kp="1500" kv="60"/>
+    <position class="ar4" name="joint_3_ctrl" joint="joint_3" ctrlrange="-1.553343 0.907571" kp="1200" kv="50"/>
+    <position class="ar4" name="joint_4_ctrl" joint="joint_4" ctrlrange="-3.14159 3.14159" kp="400" kv="16"/>
+    <position class="ar4" name="joint_5_ctrl" joint="joint_5" ctrlrange="-1.832596 1.832596" kp="300" kv="12"/>
+    <position class="ar4" name="joint_6_ctrl" joint="joint_6" ctrlrange="-3.14159 3.14159" kp="200" kv="8"/>
+    <!-- gripper command 0..1, 0 = open: the jaw (0 shut, 0.014 m open) is driven to 0.014 (1 - ctrl) -->
+    <general name="gripper" joint="left_jaw" ctrlrange="0 1" gaintype="fixed" biastype="affine"
+             gainprm="-5.6" biasprm="5.6 -400 -10" forcerange="-12 12"/>
+  </actuator>
+
+  <keyframe>
+    <key name="home" qpos="-1.59413 0.27309 0.5372 0.00001 0.76051 -1.54748 0 0"/>
+  </keyframe>
+</mujoco>

@@ -1,3 +1,4 @@
-third_party/
+third_party/*
+!third_party/annin_ar4/
 *.blend1
 *.blend

@@ -84,7 +84,7 @@ from . import reasoning
 from .diagnostics import GraspProbe, summarize
 from .disturb import Disturbance
 from .env import BUTTONS, CONTROL_HZ, PRESS_TRAVEL, REACH_AZIMUTH, PickupEnv
-from .scenarios_reach import cut_error
+from .scenarios_reach import grip_error
 
 AUTHKEY = b"pickup-sim"  # must match policy_server.AUTHKEY (not imported: that module needs torch)
 EVAL_SEED_START = 1_000_000
@@ -210,8 +210,8 @@ def trace_step(env, obs, action):
     return dict(
         tcp=r(env.tcp_pos()),
         yaw=round(env.tcp_yaw(), 4),
-        grip=round(float(obs["state"][7]), 4),
-        q=r(obs["state"][:7]),
+        grip=round(float(obs["state"][-1]), 4),
+        q=r(obs["state"][:-1]),
         action=r(action),
         objects={n: r([*env.object_pos(n), env.object_yaw(n)]) for n in env.active},
     )
@@ -319,15 +319,17 @@ def cut_place(env, name) -> dict:
     return dict(shoot=name, across_mm=round(1000 * across, 1), along_mm=round(1000 * along, 1))
 
 
-def cut_errors_summary(episodes) -> dict | None:
-    """Every cut of the episodes (cut_errors): the jaws' centre from the shoot's axis in height (z, across the shoot in
-    its vertical plane) and laterally (level, across it), mm: median of the absolute offset, standard deviation, 90th
-    percentile of the absolute offset, and across the shoot in all (the root of both)."""
-    cuts = [c for e in episodes for c in e.get("cut_errors", [])]
+def grip_errors_summary(episodes) -> dict | None:
+    """Every grip of the episodes (grip_errors, env.grip_error): the jaws' centre from the intended grip point, mm, in
+    all (error_mm) and across the shoot in height (z, in its vertical plane) and laterally (level, across it): median of
+    the absolute offset, standard deviation, 90th percentile of the absolute offset, and across the shoot in all (the
+    root of both)."""
+    cuts = [c for e in episodes for c in e.get("grip_errors", [])]
     if not cuts:
         return None
     z, lat = np.array([c["z_mm"] for c in cuts]), np.array([c["lat_mm"] for c in cuts])
     across = np.hypot(z, lat)
+    total = np.array([c.get("error_mm", np.nan) for c in cuts])
 
     def stats(v, signed=True):
         a = np.abs(v)
@@ -336,7 +338,13 @@ def cut_errors_summary(episodes) -> dict | None:
             out.update(mean=round(float(v.mean()), 2), sd=round(float(v.std()), 2))
         return out
 
-    return dict(cuts=len(cuts), z_mm=stats(z), lat_mm=stats(lat), across_mm=stats(across, signed=False))
+    return dict(
+        grips=len(cuts),
+        error_mm=stats(total, signed=False),
+        z_mm=stats(z),
+        lat_mm=stats(lat),
+        across_mm=stats(across, signed=False),
+    )
 
 
 def swap_shoot(env, seed):
@@ -888,7 +896,7 @@ def main():
             env.target = env.targets[0]
         env.swapped_from = swapped_from
         cut_places = []  # v3: where the jaws were on each shoot they cut
-        cut_errors = []  # plant tasks: each cut's offset from the shoot's axis, in height and laterally (cut_error)
+        grip_errors = []  # plant tasks: each grip's offset from the intended grip point (env.grip_error)
         if slow is not None:  # v2: the episode's program and an empty memory; its own frames, for eyes that look back
             slow.reset()
             slow_history, recovery = FrameHistory(obs, slow.offsets), None
@@ -1052,7 +1060,7 @@ def main():
                 cut_order += new_cuts
                 if v3:
                     cut_places += [cut_place(env, name) for name in new_cuts]
-                cut_errors += [dict(shoot=name, **cut_error(env, name)) for name in new_cuts]
+                grip_errors += [dict(shoot=name, **(env.grip_errors.get(name) or grip_error(env, name))) for name in new_cuts]
             if turn is not None:
                 angle = env.plate_angle()
                 turn["turned"] += abs(angle - turn["plate"])
@@ -1139,7 +1147,7 @@ def main():
                                 "wrong_shoots",
                                 "distractors_touched",
                                 "distractors_moved",
-                                "cut_off_band",
+                                "grip_off_band",
                             )
                             if k in info and not (k == "wrong_shoots" and (env.named or env.reason))  # (above)
                         },
@@ -1149,7 +1157,7 @@ def main():
                 ),
                 # v3: where the jaws were at each cut; --swap_target: the shoot the situation meant before the swap
                 **(dict(cut_places=cut_places) if v3 else {}),
-                **(dict(cut_errors=cut_errors) if env.plant_task else {}),
+                **(dict(grip_errors=grip_errors) if env.plant_task else {}),
                 **(dict(swapped_from=swapped_from) if swapped_from is not None else {}),
                 # architecture v2: what the slow level decided, and how its memory compared with the simulator
                 **(dict(v2=slow.record(info)) if slow is not None else {}),
@@ -1225,7 +1233,7 @@ def main():
         caught_rate=sum(e["caught"] for e in episodes) / n,
         per_target={t: dict(successes=s, episodes=m, success_rate=s / m) for t, (s, m) in sorted(per_target.items())},
         grasp=summarize(episodes),
-        **({"cut_errors": cut_errors_summary(episodes)} if env.plant_task else {}),
+        **({"grip_errors": grip_errors_summary(episodes)} if env.plant_task else {}),
         inference_latency_ms=dict(
             mean=1000 * float(np.mean(latencies)),
             p50=1000 * float(np.percentile(latencies, 50)),
