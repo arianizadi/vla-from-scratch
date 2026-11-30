@@ -2552,6 +2552,22 @@ looks hold), and the paired looks for v3's fast level and eyes, which have only 
 (100 demonstrations from seeds above 1,000,000 as `val_dataset_manifest`) is cheap to add, but closed-loop success
 stays the measure.
 
+### The AR4 pick runs: a late drop (in progress)
+
+The two far-camera pick runs that ran to the end (5M samples, 11 checkpoints, 50 test episodes each) peaked and then
+fell: DINOv2 DART seed 42 from 32/50 at checkpoint 8 to 20, 19 and 19 at checkpoints 9 to 11; DINOv3 DART seed 44 from
+19/50 at checkpoint 9 to 17 and 14. Their training loss did not turn up: it fell from 0.251 to 0.051 by checkpoint 7
+and stayed flat after (0.048, 0.047, 0.047, 0.047 per interval; DINOv3 the same to the third decimal). No held-out loss
+is logged, so the training loss says only that the fit stopped improving while closed-loop success moved by 13 points.
+A 32 against 19 out of 50 is outside 50-episode noise for one pair (Wilson intervals 50-75% and 25-52%), but the
+checkpoints were picked by looking at those same test episodes, so the peak is biased upward.
+
+Being measured (2026-11-30, from 12:36 UTC): every checkpoint of both runs on 50 *validation* layouts (seeds from
+3,000,000: neither training nor test), the report card (plain, training layouts, lighting, camera and bench seen and
+unseen, `bench_random`; 50 episodes each) on the checkpoint the validation layouts pick and on the final averaged
+weights; for the five pick-camera runs, the same validation evaluations and 100 test episodes on each run's two best
+checkpoints. Results below when in.
+
 ### Full 3D reach: no turntable, heights, pitched shoots
 
 Why: the policies were said not to move well in height, and the cut's diagnosis agrees (DART8K: height is the worst
