@@ -530,6 +530,7 @@ Each line is something we tried, with its number, so that nobody repeats it with
 | AR4: per-joint std normalisation with no floor | joint 4 std 0.002 rad in pick data, its rare moves 45 std out; floor 0.05 (`epsilon`) | [AR4] |
 | Rendering on a GPU with a hardware fault (needs a reset) | re-render stalled at 246 of 256 jobs, workers spinning; `rerender.py --resume` on another GPU | [AR4] |
 | Evaluating a pick-camera run from a code copy older than the camera | would draw the old camera; caught before the first checkpoint: evaluate from the code the data was drawn with | [AR4] |
+| A GPU index in `CUDA_VISIBLE_DEVICES` after another GPU's fault | the faulty GPU drops out of CUDA's count: index 9 names nothing ("no CUDA GPUs") and 8 names GPU 9; `PICKUP_GPU` is passed on as the UUID | [AR4] |
 
 ## 6. Open problems, with current numbers
 

@@ -13,8 +13,8 @@
 #   PICKUP_CPU_THREADS     CPU threads per process (default 4), see below.
 #   PICKUP_GPU             GPU index, as nvidia-smi numbers them, for both compute and rendering.
 #                          Use it on multi-GPU machines to run several jobs side by side, or to keep
-#                          a job off GPU 0. It sets CUDA_VISIBLE_DEVICES (with PCI bus ordering, so
-#                          the index means what nvidia-smi shows). MuJoCo 4 renders on the first
+#                          a job off GPU 0. It sets CUDA_VISIBLE_DEVICES to that GPU's UUID, so
+#                          the index means what nvidia-smi shows even when a faulty GPU drops out of CUDA's count). MuJoCo 4 renders on the first
 #                          CUDA-visible device, so rendering follows. The raw EGL device order can
 #                          differ from nvidia-smi's, so do not set MUJOCO_EGL_DEVICE_ID by hand
 #                          unless you have checked which GPU it maps to.
@@ -46,5 +46,8 @@ export OMP_NUM_THREADS=${OMP_NUM_THREADS:-$threads} MKL_NUM_THREADS=${MKL_NUM_TH
 export OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-$threads} NUMEXPR_NUM_THREADS=${NUMEXPR_NUM_THREADS:-$threads}
 if [ -n "${PICKUP_GPU:-}" ]; then
   export CUDA_DEVICE_ORDER=PCI_BUS_ID
-  export CUDA_VISIBLE_DEVICES=$PICKUP_GPU
+  # By UUID: when one GPU drops out of CUDA (a hardware fault), CUDA numbers the rest again and an index past it names
+  # the next GPU, or none. A UUID (or anything nvidia-smi does not resolve) is passed through as it is.
+  uuid=$(nvidia-smi --query-gpu=uuid -i "$PICKUP_GPU" --format=csv,noheader 2>/dev/null | grep -m1 '^GPU-')
+  export CUDA_VISIBLE_DEVICES=${uuid:-$PICKUP_GPU}
 fi
