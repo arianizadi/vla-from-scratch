@@ -8,6 +8,11 @@ held-out HDRIs and materials) and its own camera pipeline (post.py: a lagging au
 
   python -m sim.pickup.pathtrace.pt_eval --pt_assets <assets> --pt_blender <blender> --pt_gpu 3 \\
       --pt_samples 32 -- <eval.py arguments>
+
+or through eval.sh (with PICKUP_PORT set: eval.sh asks the simulator's python for a free port otherwise):
+
+  PICKUP_PORT=<port> PICKUP_SIM_PYTHON=".venv/bin/python -m sim.pickup.pathtrace.pt_eval --pt_assets <assets> \
+      --pt_blender <blender> --pt_gpu 3 --" sim/pickup/scripts/eval.sh experiments/pickup/<run> pick_target 50 ...
 """
 
 import argparse
@@ -194,7 +199,12 @@ def main():
     patch.install()
     from .. import eval as evaluate
 
-    sys.argv = ["eval.py", *argv[split + 1:]]
+    jpeg = evaluate._jpeg  # PIL reads an image's buffer, which a lazy image has none of: hand it the array
+    evaluate._jpeg = lambda img, quality=95: jpeg(np.asarray(img), quality)
+    rest = argv[split + 1:]
+    if rest[:2] == ["-m", "sim.pickup.eval"]:  # as eval.sh calls it: PICKUP_SIM_PYTHON="python -m ...pt_eval ... --"
+        rest = rest[2:]
+    sys.argv = ["eval.py", *rest]
     try:
         evaluate.main()
     finally:

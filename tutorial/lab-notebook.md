@@ -3026,6 +3026,11 @@ path-traced copies is 1.09M frames, 23.7 GPU-hours; the first 500 of each in thr
 GPU-hours. Films for the user (not in the repo): `vla-ar4-03-pathtraced-vs-mujoco-spp.mp4`, demonstration 40 as
 MuJoCo draws it and path-traced at 16, 32 and 64 spp in one training look.
 
+**Gallery** (the public stand-in arm, two of its demonstrations, the approach and the grip, 32 spp):
+![MuJoCo's rasterised front camera beside the same states path-traced in two training and two held-out looks](../docs/assets/pathtrace/gallery_front_standin.jpg)
+Only the front camera: the stand-in's wrist camera sits inside its own housing, which MuJoCo's near plane and culling
+hide and a path tracer does not (it sees the inside of the housing); the private model's wrist camera is outside it.
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |
