@@ -3052,12 +3052,53 @@ DART) drawn in the training rooms, 3 copies per episode as the pick-camera sets 
 arm, DINOv3, seed 42 first, against the procedural arm's seed 42 (the port's run of the same recipe), then the cards
 (plain, the held-out looks, the held-out rooms live through the `room` scenario) and the open-loop test on FLUX.2-klein
 repaints (bank B, region lock) of 40 held-out (t - 20, t) pairs from 60 new evaluation episodes (seeds from
-1,000,000). Seeds 43 and 44 of every arm wait for GPUs. Cosmos3-Nano-Sim-Transfer did not start: its layer
-streaming refuses a causal model ("CPU offload requires non-causal two_way attention"), and in full it needs about 37 GB,
-more than the shared GPU has free; it waits for a GPU of its own. At 40 to 110 s per image on one shared GPU, repainting
-a training set frame by frame (the clean pick set: 349,000 images of both cameras) would take thousands of GPU-hours:
-the training data of phase B has to come from a cheaper route (generated rooms drawn as 3D splats, or a few-step video
-model), with the frame-by-frame repaints as the realism reference and the held-out test.
+1,000,000). Seeds 43 and 44 of every arm wait for GPUs. At 40 to 110 s per image on one shared GPU, repainting a
+training set frame by frame (the clean pick set: 349,000 images of both cameras) would take thousands of GPU-hours:
+the training data of phase B come from the generated rooms, with the frame-by-frame repaints as the realism reference
+and the held-out test.
+
+**Phase B, the design.** Three arms, the same trajectories and frame counts (each set holds 3 copies of every clean
+and every DART demonstration), DINOv3 frozen, DART 0.6 of the samples, 5M samples, the normalisation's scale floored
+at 0.05, the procedural sets' statistics for all: **procedural** (the pick-camera sets: a plain copy and two of
+lighting, camera, bench, `bench_random`), **rooms** (three copies, each in one of the four training rooms; no plain
+copy), **mix** (the procedural sets with the rooms sets as 25% of the samples). Seed 42 of the procedural arm is the
+port's run of the same recipe; seeds 43 and 44 of every arm as GPUs come. Every arm is trained and scored with the code
+the pick-camera sets were drawn with (`8607a76`; the wrist camera's near clip changed after it). A result from the
+three literature tests changes how this must be read: depth-lifted image tokens with 4D rotary positions (test 2)
+scored about 89 to 91 of 100 plain and about 90 on held-out cameras and benches, against 74 plain and 44 on held-out
+cameras for the standard recipe (seeds not yet matched). If that holds, geometry alone closes most of the look gap on
+the simulator's own looks; the photoreal arms are then to be judged as complementary to it (the rooms with 4D
+positions is the next experiment), and on what the simulator's looks cannot test: photographs.
+
+**The trainers' health** (12:03 PST): rooms and mix at 196 samples/s each, side by side on one L40S, checkpoint 3 of
+10, loss 0.049 and 0.058, no errors; procedural seed 43 on a slot of its own at 129 samples/s, checkpoint 2. Its first
+start failed three times in a minute (the shared environment imported the training code from another checkout, whose
+configuration classes refused the run's; PYTHONPATH now points at the training checkout), hence three short log
+fragments, deleted.
+
+**The held-out photoreal test, first numbers.** The FLUX.2-klein repaints of the 40 held-out pairs (both cameras, both
+frames; bank B rooms, region lock 0.9; 41 s an image): 49% of the front images accepted and 90% of the wrist's, the
+tool 0.0 px, the target 0.4 px (front), CLIP photo probability 0.98; the target's colour moved 25 CIELAB units
+(median, front) and 11 (wrist). Open-loop action error over the 15-step chunk, the arm's joints, radians (mean of 40
+pairs, standard error), the same pairs and sampler noise for every set; the held-out rooms are the same pairs
+composited into each of rooms 04 to 07 (mean of the four):
+
+| Policy | sim | FLUX repaints | held-out rooms | gripper: sim / FLUX / rooms |
+|---|---|---|---|---|
+| procedural DINOv2, seed 42, final (41/50 closed loop) | 0.0058 ± 0.0007 | 0.0317 ± 0.0051 | 0.0121 | 0.020 / 0.172 / 0.055 |
+| procedural DINOv3, seed 42, final | 0.0053 ± 0.0006 | 0.0215 ± 0.0022 | 0.0130 | 0.021 / 0.083 / 0.054 |
+| procedural DINOv3, seed 42, checkpoint 3 | 0.0092 ± 0.0009 | 0.0225 ± 0.0025 | 0.0141 | 0.046 / 0.072 / 0.065 |
+| rooms DINOv3, seed 42, checkpoint 3 | 0.0136 ± 0.0013 | 0.0194 ± 0.0022 | 0.0106 | 0.054 / 0.131 / 0.050 |
+| mix DINOv3, seed 42, checkpoint 3 | 0.0099 ± 0.0010 | 0.0149 ± 0.0015 | 0.0110 | 0.044 / 0.064 / 0.050 |
+
+The procedural policies' error on photographs is 4 to 5 times their error on the simulator's frames, and DINOv3's
+smaller than DINOv2's (0.0215 against 0.0317) though DINOv2 scores higher in closed loop. At checkpoint 3 of 10 (one
+seed, matched progress), the mix arm's error on the FLUX repaints is 34% below the procedural arm's (0.0149 against
+0.0225; a generator its training never saw), and on the held-out rooms 22% below, at no cost on the simulator's frames
+(0.0099 against 0.0092); the rooms arm, with no plain copy, is better on the rooms and worse on the simulator's
+frames. Only 9 of the 40 pairs have all four FLUX images accepted (the front camera's 49% compounds), so these are on
+all 40; on the 9, the final procedural DINOv3 scores 0.0167 on the repaints and 0.0044 on the simulator. Single seed,
+early checkpoints: the closed-loop cards and the final checkpoints decide.
 
 
 **Operations, 2026-11-30.** One GPU of machine B developed a hardware fault ("requires reset", not fixable without
