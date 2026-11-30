@@ -161,8 +161,35 @@ def fit(P, C, imgs, poses, Ks, iters):
     return params
 
 
-def register(room):
-    """The splat in the simulator's frame (metres): rotate, scale and translate its Gaussians."""
+TEX_MM = 0.5  # the bench texture's texel, mm
+BENCH = (-0.05, 0.75, -0.6, 0.6)  # the bench top's extent in the simulator's frame (env: table box at x 0.35, y 0), m
+
+
+def bench_texture(seed, front_T, fovy, sim_depth):
+    """The bench top as a texture in the simulator's frame (z = 0, TEX_MM per texel over BENCH): each texel projected
+    into the seed (the front camera's view) and sampled where the simulator's depth there is the bench top's.
+    Returns (RGB 0-1, valid mask)."""
+    import cv2
+
+    x0, x1, y0, y1 = BENCH
+    nx, ny = int((x1 - x0) * 1000 / TEX_MM), int((y1 - y0) * 1000 / TEX_MM)
+    xs, ys = np.meshgrid(x0 + (np.arange(nx) + 0.5) * TEX_MM / 1000, y0 + (np.arange(ny) + 0.5) * TEX_MM / 1000)
+    pts = np.stack([xs, ys, np.zeros_like(xs), np.ones_like(xs)], -1)  # [ny, nx, 4], world
+    cam = pts @ np.linalg.inv(front_T).T
+    size = seed.shape[0]
+    f = 0.5 * size / np.tan(np.radians(fovy) / 2)
+    z = cam[..., 2]
+    u = (f * cam[..., 0] / np.maximum(z, 1e-6) + size / 2 - 0.5).astype(np.float32)
+    v = (f * cam[..., 1] / np.maximum(z, 1e-6) + size / 2 - 0.5).astype(np.float32)
+    tex = cv2.remap(seed.astype(np.float32) / 255, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    d = cv2.remap(sim_depth.astype(np.float32), u, v, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    valid = (z > 0) & (u >= 0) & (u < size - 1) & (v >= 0) & (v < size - 1) & (np.abs(d - z) < 0.005)
+    return tex, valid
+
+
+def register(room, seed=None):
+    """The splat in the simulator's frame (metres): rotate, scale and translate its Gaussians; and the bench texture
+    from the seed (bench_texture), sharp where the splat is blurred (the wrist camera comes within centimetres)."""
     d = torch.load(room / "splat.pt")
     meta = json.loads((room / "meta.json").read_text())
     front = np.array(meta["front_T"])
@@ -182,6 +209,9 @@ def register(room):
     q = torch.from_numpy(mat_to_quat(R)).float()
     quats = quat_mul(q.expand_as(sp["quats"]), F.normalize(sp["quats"], dim=-1))
     sim = dict(means=means, quats=quats, scales=sp["scales"] + np.log(s), opacities=sp["opacities"], colors=sp["colors"])
+    if seed is not None:
+        tex, valid = bench_texture(np.asarray(Image.open(seed).convert("RGB")), front, meta["fovy"], sim_depth)
+        sim["bench_tex"], sim["bench_valid"] = torch.from_numpy(tex).half(), torch.from_numpy(valid)
     torch.save(sim, room / "splat_sim.pt")
     (room / "register.json").write_text(json.dumps(dict(scale=s, bench_pixels=int(ok.sum()))))
     print(f"[splat] {room.name}: scale {s:.3f} from {int(ok.sum())} bench pixels")
@@ -214,13 +244,38 @@ def render(sim, T, fovy, size, dev="cuda"):
     return rgb, depth
 
 
-def composite_arrays(rgb, bare, seg, depth, bg, bg_depth):
-    """The simulator's arm, gripper and objects (`seg` in FG) over the splat's image `bg` where they are nearer than
-    the splat; elsewhere the splat, darkened on the simulator's bench by the ratio of the simulator's bench with and
-    without them (their shadows). rgb, bare: uint8; bg: 0-1; depths in metres. Returns uint8."""
+def bench_pixels(sim, seg, depth, T, fovy):
+    """The bench texture where the simulator draws its bench top: each such pixel lifted to the simulator's frame by
+    its depth and the camera's pose, sampled from the texture where it has one. Returns (RGB 0-1, mask)."""
+    import cv2
+
+    size = depth.shape[0]
+    f = 0.5 * size / np.tan(np.radians(fovy) / 2)
+    v, u = np.mgrid[0:size, 0:size].astype(np.float32) + 0.5
+    cam = np.stack([(u - size / 2) / f * depth, (v - size / 2) / f * depth, depth, np.ones_like(depth)], -1)
+    w = cam @ np.asarray(T, np.float32).T
+    x0, _, y0, _ = BENCH
+    tu = ((w[..., 0] - x0) * 1000 / TEX_MM - 0.5).astype(np.float32)
+    tv = ((w[..., 1] - y0) * 1000 / TEX_MM - 0.5).astype(np.float32)
+    tex = sim["bench_tex"].float().numpy()
+    valid = sim["bench_valid"].numpy().astype(np.uint8)
+    col = cv2.remap(tex, tu, tv, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    ok = cv2.remap(valid, tu, tv, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
+    return col, ok & (seg == 1) & (np.abs(w[..., 2]) < 0.004)
+
+
+def composite_arrays(rgb, bare, seg, depth, bg, bg_depth, bench=None):
+    """The simulator's arm, gripper and objects (`seg` in FG) over the room: on the simulator's bench top the bench
+    texture where it has one (`bench`: bench_pixels' output), elsewhere the splat's image `bg`, the bench darkened by
+    the ratio of the simulator's bench with and without them (their shadows). The foreground is drawn unless the splat
+    is 10 cm or more in front of it (a room's surface a few millimetres above the simulator's bench hid the objects).
+    rgb, bare: uint8; bg: 0-1; depths in metres. Returns uint8."""
     rgb = np.asarray(rgb, np.float32) / 255
     bare = np.asarray(bare, np.float32) / 255
-    fg = np.isin(seg, FG) & (depth < bg_depth + 0.01)
+    fg = np.isin(seg, FG) & (depth < bg_depth + 0.10)
+    if bench is not None:
+        col, ok = bench
+        bg = np.where(ok[..., None], col, bg)
     lum = lambda x: x @ np.array([0.299, 0.587, 0.114], np.float32)  # noqa: E731
     shade = np.clip(lum(rgb) / np.maximum(lum(bare), 1e-3), 0.25, 1.0)[..., None]
     out = np.where(fg[..., None], rgb, bg * np.where((seg == 1)[..., None], shade, 1.0))
@@ -234,7 +289,8 @@ def composite_frame(sim, fd, cam, size=448):
     bare = np.asarray(Image.open(fd / f"bare_{cam}_{size}.png").convert("RGB"))
     seg = np.array(Image.open(fd / f"seg_{cam}_{size}.png"))
     depth = np.load(fd / f"depth_{cam}_{size}.npy").astype(np.float32)
-    return composite_arrays(rgb, bare, seg, depth, bg, bg_depth), (255 * bg).astype(np.uint8)
+    bench = bench_pixels(sim, seg, depth, meta["cam_T"][cam], meta["fovy"][cam]) if "bench_tex" in sim else None
+    return composite_arrays(rgb, bare, seg, depth, bg, bg_depth, bench), (255 * bg).astype(np.uint8)
 
 
 def composite(room, inputs, out, sets=("frames",)):
@@ -257,13 +313,35 @@ def composite(room, inputs, out, sets=("frames",)):
     print(f"[splat] {n} composites from {room.name}, {(time.time() - t0) / max(n, 1) * 1000:.0f} ms each")
 
 
+def fly(room, out, size=448, fps=16):
+    """A fly-through of the registered splat along the room's camera paths (photo_rooms.py, in the simulator's frame),
+    there and back: what the 3D room looks like away from the views it was made from."""
+    import imageio.v2 as imageio
+
+    sim = torch.load(room / "splat_sim.pt")
+    fovy = json.loads((room / "meta.json").read_text())["fovy"]
+    frames = []
+    for name in ("orbit_left", "orbit_right", "push_in"):
+        p = room / f"path_{name}.npy"
+        if p.exists():
+            seq = list(np.load(p))
+            for T in seq + seq[::-1]:
+                rgb, _ = render(sim, T, fovy, size)
+                frames.append((255 * rgb).astype(np.uint8))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with imageio.get_writer(out, fps=fps, codec="libx264", quality=8, macro_block_size=1) as w:
+        for f in frames:
+            w.append_data(f)
+    print(f"[splat] fly-through of {room.name}: {len(frames)} frames -> {out}")
+
+
 MAPANYTHING = Path("/models/map-anything-apache")
 
 
 def main():
     global MAPANYTHING
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=("recon", "register", "composite"))
+    ap.add_argument("stage", choices=("recon", "register", "composite", "fly"))
     ap.add_argument("--room", required=True)
     ap.add_argument("--seed")
     ap.add_argument("--inputs")
@@ -277,7 +355,9 @@ def main():
     if args.stage == "recon":
         recon(room, Path(args.seed), args.stride, args.iters)
     elif args.stage == "register":
-        register(room)
+        register(room, Path(args.seed) if args.seed else None)
+    elif args.stage == "fly":
+        fly(room, Path(args.out))
     else:
         composite(room, args.inputs, args.out)
 

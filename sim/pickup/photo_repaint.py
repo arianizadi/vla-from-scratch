@@ -307,12 +307,24 @@ def token_mask(seg, tokens, classes=(2, 3, 4, 5, 6), share=0.0):
     return torch.from_numpy(pooled.reshape(-1))
 
 
-def lock_levels(seg, tokens, lock, lock_table=None):
+def lock_levels(seg, tokens, lock, lock_table=None, edge=0):
     """Per token: the noise level it is held to the render until (0: free). The table where at least half a token is
-    table and nothing of the foreground, at `lock_table`; the foreground at `lock`."""
+    table and nothing of the foreground, at `lock_table` (with `edge` > 0: only the table's tokens within `edge` tokens
+    of its outline, so that the bench's edges are where the simulator's are and its surface is free); the foreground
+    at `lock`."""
     levels = torch.zeros(tokens)
     if lock_table is not None:
-        levels[token_mask(seg, tokens, classes=(1,), share=0.5) > 0] = lock_table
+        table = token_mask(seg, tokens, classes=(1,), share=0.5) > 0
+        if edge:
+            n = int(round(tokens**0.5))
+            grid = table.reshape(n, n).numpy()
+            near = np.zeros_like(grid)
+            pad = np.pad(~grid, edge, constant_values=False)  # the image's border is not an outline
+            for dy in range(-edge, edge + 1):
+                for dx in range(-edge, edge + 1):
+                    near |= pad[edge + dy : edge + dy + n, edge + dx : edge + dx + n]
+            table = torch.from_numpy((grid & near).reshape(-1))
+        levels[table] = lock_table
     levels[token_mask(seg, tokens) > 0] = lock
     return levels
 
@@ -375,6 +387,12 @@ def main():
         default=None,
         help="with --lock: the table held to the render until this (higher) level: its outline, not its surface",
     )
+    ap.add_argument(
+        "--lock_edge",
+        type=int,
+        default=0,
+        help="with --lock_table: hold only the table's tokens within this many tokens of its outline",
+    )
     ap.add_argument("--prompt_style", choices=("edit", "describe"), default="edit")
     ap.add_argument("--offload", action="store_true", help="model CPU offload (less GPU memory, slower)")
     ap.add_argument("--bf16", action="store_true", help="keep the weights in bfloat16 (more GPU memory; see load)")
@@ -406,7 +424,7 @@ def main():
             g = torch.Generator(device).manual_seed(seed)
             if args.lock is not None:
                 seg = np.array(_drawn(fd, "seg", cam, args.size))
-                sd.lock_levels = lock_levels(seg, (args.size // 16) ** 2, args.lock, args.lock_table)
+                sd.lock_levels = lock_levels(seg, (args.size // 16) ** 2, args.lock, args.lock_table, args.lock_edge)
             torch.cuda.synchronize()
             t = time.time()
             if args.model == "qwen":

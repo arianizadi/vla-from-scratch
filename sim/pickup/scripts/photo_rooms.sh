@@ -18,7 +18,7 @@ for room in "$@"; do
   [ "${room#room}" -ge "${PHOTO_HELDOUT_FROM:-4}" ] && bank=B  # rooms from PHOTO_HELDOUT_FROM on: prompt bank B
   echo "[rooms] $(date -u '+%F %T') $room (bank $bank): seed"
   nice -n 10 .venv/bin/python -m sim.pickup.photo_repaint --inputs "$PHOTO_ROOMS" --set "$room" --cams front \
-    --out "$SEEDS" --model qwen --control rgb --size 1024 --steps 20 --lock 0.9 --lock_table "${PHOTO_TABLE_LOCK:-0.985}" \
+    --out "$SEEDS" --model qwen --control rgb --size 1024 --steps 20 --lock 0.9 --lock_table "${PHOTO_TABLE_LOCK:-0.97}" --lock_edge "${PHOTO_TABLE_EDGE:-3}" \
     --bank $bank --offload 2>&1 | grep "done:" || true
   echo "[rooms] $(date -u '+%F %T') $room: videos"
   (cd "$VIDEOX_FUN" && nice -n 10 "$PHOTO3D_PY" "$REPO/sim/pickup/photo_orbit.py" --rooms "$PHOTO_ROOMS" --seeds "$SEEDS" \
@@ -26,7 +26,8 @@ for room in "$@"; do
   echo "[rooms] $(date -u '+%F %T') $room: splat"
   nice -n 10 "$PHOTO3D_PY" sim/pickup/photo_splat.py recon --room "$PHOTO_ROOMS/$room" --seed "$SEEDS/$room/front_1024.png" \
     --mapanything "$MAPANYTHING" 2>&1 | grep "\[splat\]\|Error" || true
-  nice -n 10 "$PHOTO3D_PY" sim/pickup/photo_splat.py register --room "$PHOTO_ROOMS/$room" 2>&1 | grep "\[splat\]\|Error" || true
+  nice -n 10 "$PHOTO3D_PY" sim/pickup/photo_splat.py register --room "$PHOTO_ROOMS/$room" \
+    --seed "$SEEDS/$room/front_1024.png" 2>&1 | grep "\[splat\]\|Error" || true
   nice -n 10 "$PHOTO3D_PY" sim/pickup/photo_splat.py composite --room "$PHOTO_ROOMS/$room" --inputs "$PHOTO_INPUTS" \
     --out "$PHOTO_OUT/composite_$room" 2>&1 | grep "\[splat\]\|Error" || true
 done

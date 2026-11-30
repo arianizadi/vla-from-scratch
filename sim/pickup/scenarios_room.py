@@ -58,7 +58,7 @@ class Room(Scenario):
         if not self.applied:
             return img
         from .photo_inputs import camera_T
-        from .photo_splat import composite_arrays, render
+        from .photo_splat import bench_pixels, composite_arrays, render
 
         m, d = env.model, env.data
         size = img.shape[0]
@@ -81,8 +81,10 @@ class Room(Scenario):
         r.update_scene(d, camera=camera)
         bare = r.render().copy()
         m.geom_rgba[:, 3] = alpha
-        bg, bg_depth = render(self.splats[self.room], camera_T(m, d, camera), float(m.cam_fovy[m.camera(camera).id]), size)
-        return composite_arrays(img, bare, seg, depth, bg, bg_depth)
+        sim, T, fovy = self.splats[self.room], camera_T(m, d, camera), float(m.cam_fovy[m.camera(camera).id])
+        bg, bg_depth = render(sim, T, fovy, size)
+        bench = bench_pixels(sim, seg, depth, T, fovy) if "bench_tex" in sim else None
+        return composite_arrays(img, bare, seg, depth, bg, bg_depth, bench)
 
 
 def register():
