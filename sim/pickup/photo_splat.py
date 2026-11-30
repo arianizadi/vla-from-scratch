@@ -218,20 +218,38 @@ def register(room, seed=None):
     print(f"[splat] {room.name}: scale {s:.3f} from {int(ok.sum())} bench pixels")
 
 
+def ready(sim, dev="cuda"):
+    """The splat's activated parameters on the GPU and its bench texture as arrays, once (render and bench_pixels
+    use them): converting them on every call moved 33 MB to the GPU and 23 million texels to float per image."""
+    if "_gpu" not in sim:
+        with torch.no_grad():
+            sim["_gpu"] = (
+                sim["means"].to(dev).float(),
+                F.normalize(sim["quats"].to(dev).float(), dim=-1),
+                torch.exp(sim["scales"].to(dev).float()),
+                torch.sigmoid(sim["opacities"].to(dev).float()),
+                torch.sigmoid(sim["colors"].to(dev).float()),
+            )
+        if "bench_tex" in sim:
+            sim["_tex"] = (sim["bench_tex"].float().numpy(), sim["bench_valid"].numpy().astype(np.uint8))
+    return sim
+
+
 def render(sim, T, fovy, size, dev="cuda"):
     """The splat from world-from-camera T (OpenCV axes): RGB (0-1) and depth (m, inf where empty)."""
     from gsplat import rasterization
 
+    means, quats, scales, opacities, colors = ready(sim, dev)["_gpu"]
     f = 0.5 * size / np.tan(np.radians(fovy) / 2)
     K = torch.tensor([[f, 0, size / 2], [0, f, size / 2], [0, 0, 1]], dtype=torch.float32, device=dev)[None]
     view = torch.linalg.inv(torch.as_tensor(np.asarray(T), dtype=torch.float32, device=dev))[None]
     with torch.no_grad():
         out, alpha, _ = rasterization(
-            sim["means"].to(dev),
-            F.normalize(sim["quats"].to(dev), dim=-1),
-            torch.exp(sim["scales"].to(dev)),
-            torch.sigmoid(sim["opacities"].to(dev)),
-            torch.sigmoid(sim["colors"].to(dev)),
+            means,
+            quats,
+            scales,
+            opacities,
+            colors,
             view,
             K,
             size,
@@ -259,8 +277,7 @@ def bench_pixels(sim, seg, depth, T, fovy):
     x0, _, y0, _ = BENCH
     tu = ((w[0] - x0) * 1000 / TEX_MM - 0.5).astype(np.float32)
     tv = ((w[1] - y0) * 1000 / TEX_MM - 0.5).astype(np.float32)
-    tex = sim["bench_tex"].float().numpy()
-    valid = sim["bench_valid"].numpy().astype(np.uint8)
+    tex, valid = ready(sim)["_tex"]
     col = cv2.remap(tex, tu, tv, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
     ok = cv2.remap(valid, tu, tv, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
     return col, ok & (seg == 1) & (np.abs(w[2]) < 0.004)
