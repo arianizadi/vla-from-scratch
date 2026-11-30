@@ -25,3 +25,9 @@ PICK_CAMERA_AIM = (0.40, 0.0, 0.0)
 PICK_CAMERA_FOVY = 42.0
 GRIPPER_CLOSE_S = 0.4
 READY_JOINT_SPEED = 0.8  # rad/s of the scripted move from home to the ready pose
+
+# The renderer's near clip plane in metres (the AR4 scenes; the Panda's keep MuJoCo's default, about 5 cm). Not an
+# unmeasured guess like the rest of this file: a real camera sees everything in front of its lens, and the wrist camera
+# comes within 2 to 5 cm of the bench at every grip. Collections made before it (until 2026-11-30) drew the floor
+# through the bench in those wrist frames.
+NEAR_CLIP_M = 0.002
