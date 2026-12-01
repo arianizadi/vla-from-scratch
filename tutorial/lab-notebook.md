@@ -3154,6 +3154,19 @@ alone); then three arms on the new one, same trajectories and frame counts, 5M s
 **4D alone** (the pick-camera sets with points; its seed 42 is test 2's run), **rooms + 4D**, **mix + 4D** (rooms as
 25% of the samples). Trained and scored with the same code as test 2's run.
 
+*Revised after the seed-42 results (2026-12-01):* two arms, not three: **mix + 4D** against **4D alone**, both on data
+drawn with the 2 mm near clip plane (b870bd6; test 2's sets were drawn with the old 5.4 cm plane, so its seed-42 run is
+not reused as the baseline), seeds 42 to 44, the trainer's validation loss on held-out val100 episodes of each arm's
+own kind after every checkpoint. Rooms-only + 4D is dropped unless the rooms-only arm turns out to fail only in new
+rooms; in its own training rooms it fails too (below), so the rooms-only arm's problem is training on rooms alone, not
+the held-out rooms. The room copies are drawn again with points from `vfs-photo-replay2` (the pick sets' data code,
+f127cb9, with the 2 mm plane added to `build_model`): `photo_room_data.py --points`, 3 copies in rooms 00 to 03, plus
+the val100 sets once each.
+
+*Validation for the old-recipe runs still to start* (seed 44 of each arm): the eval tree takes main's validation loss
+(`PICKUP_VAL_DATASETS`, the loss after each checkpoint with fixed noise); `photo_phase_b.sh train` passes the val100
+pick-camera sets (procedural), their room copies drawn once each (rooms), or both (mix), when their shards exist.
+
 What the composites' points must be. A patch's point is the 3D point its centre pixel sees (depth.PatchPoints, from
 the depth and the camera's pose), and a composite shows the room where the simulator shows its floor and walls, so the
 points must follow what is drawn, not the simulator's scene behind it:

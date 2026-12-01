@@ -153,8 +153,10 @@ def main():
     tasks, episodes, index = {}, [], 0
     for ep_idx, r in enumerate(new):
         task_idx = tasks.setdefault(r["instruction"], len(tasks))
-        extra = [f"points_{c}" for c in CAMERAS] if args.points else []
-        table = pq.read_table(r["path"], columns=[*CAMERAS, *extra, *recorded_columns(r["path"]).column_names])
+        # the copy's images (and points) first, then the recorded columns, each once (recorded_columns keeps the points)
+        columns = [*CAMERAS, *([f"points_{c}" for c in CAMERAS] if args.points else [])]
+        columns += [n for n in recorded_columns(r["path"]).column_names if n not in columns]
+        table = pq.read_table(r["path"], columns=columns)
         k = table.num_rows
         table = table.append_column("timestamp", pa.array(np.arange(k, dtype=np.float32) / CONTROL_HZ))
         table = table.append_column("frame_index", pa.array(np.arange(k, dtype=np.int64)))
