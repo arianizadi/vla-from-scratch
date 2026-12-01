@@ -3483,6 +3483,10 @@ rasterised-looks DINOv3 pick run at checkpoint 4 (not an arm of this experiment)
 1.34 s each with every frame drawn for the video, 0/3, closing a median 21 mm from the named object. Film for the
 user: `vla-ar4-05-pathtraced-closed-loop-test.mp4`.
 
+Showcase film for the user (not in the repo): `vla-ar4-15-showcase-pathtraced-720p.mp4`, 52 s at 720p: one
+recorded expert demonstration split-screen (MuJoCo against Cycles, the same states), three more in held-out rooms and
+materials with the wrist inset, an orbit around the arm mid-grip; 64 spp, about 3 s per 720p frame on a shared GPU.
+
 **Closed loop in held-out path-traced looks is a decisive test** (decided 2026-11-30 for the photoreal question, beside
 held-out generated rooms; open-loop scores on repainted frames are secondary). It is meant to score any policy: a
 fixed held-out set of 100 episodes (`pick_target`, test layouts from seed 1,000,000, each episode's look drawn from
