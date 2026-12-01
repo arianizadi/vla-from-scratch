@@ -3437,10 +3437,11 @@ path-traced copies is 1.09M frames, 23.7 GPU-hours; the first 500 of each in thr
 GPU-hours. Films for the user (not in the repo): `vla-ar4-03-pathtraced-vs-mujoco-spp.mp4`, demonstration 40 as
 MuJoCo draws it and path-traced at 16, 32 and 64 spp in one training look.
 
-**Gallery** (the public stand-in arm, two of its demonstrations, the approach and the grip, 32 spp):
-![MuJoCo's rasterised front camera beside the same states path-traced in two training and two held-out looks](../docs/assets/pathtrace/gallery_front_standin.jpg)
-Only the front camera: the stand-in's wrist camera sits inside its own housing, which MuJoCo's near plane and culling
-hide and a path tracer does not (it sees the inside of the housing); the private model's wrist camera is outside it.
+**Gallery** (the calibrated AR4, stills from the showcase film's frames, 64 spp, front camera at 720p; top: one
+recorded state as MuJoCo draws it and as Cycles does; bottom: held-out rooms and benches, the wrist camera inset):
+![MuJoCo's rasterised front camera beside the same state path-traced, and two held-out looks with the wrist camera](../docs/assets/pathtrace/gallery_ar4.jpg)
+The public stand-in arm's wrist camera sits inside its own housing, which MuJoCo's near plane and culling hide and a
+path tracer does not; the AR4's wrist camera is outside it.
 
 **The experiment, at equal frame counts.** The first 500 clean and the first 500 DART `pick_target` demonstrations
 (43,598 and 48,068 frames), each in three copies in every arm, so that every arm trains on the same trajectories and
