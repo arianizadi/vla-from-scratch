@@ -3362,6 +3362,14 @@ own; Ray's start timed out under a machine load of 200 to 400 (its dashboard age
 `RAY_raylet_start_wait_time_s=600 RAY_agent_register_timeout_ms=600000` (up in 43 s); MuJoCo's EGL device query hung
 machine-wide for about 40 minutes (05:08 to 05:47 UTC), stalling every evaluator.
 
+**Not pursued: LeanWAM** (arXiv 2611.31740, world-model distillation into the policy; their ablation credits it with
++8.8 points on LIBERO-Plus). Estimated before building and skipped (2026-12-01): its stack is separate from ours
+(another PyTorch, DeepSpeed and accelerate, LeRobot v2.1 sets with mp4 videos, a 2B video world model as the teacher of
+stage 1 and a 1.4B-parameter policy), so trying it means a new environment with packages outside our lockfile, our sets
+converted, a policy-server adapter, teacher caches over about a million frames and two 30-epoch stages: 3 to 4 days of
+engineering and checks and roughly 150 to 300 GPU-hours on machine B per set of seeds. And stage 1 needs a 3D
+reconstruction model released under a non-commercial licence, which this project does not take on.
+
 ## Path-traced frames
 
 Started 2026-11-29 (PST), machine B. The question: do demonstrations drawn by a path tracer, with real materials,
