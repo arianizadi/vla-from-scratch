@@ -250,7 +250,7 @@ class StableDiffusionBatchHandler(BatchHandler):
         return loss_fn(predicted_direction, targets, mask=mask)
 
 
-PAIR_KEYS = ("actions", "proprioception")  # the fields a counterpart carries as <key>_cf
+PAIR_KEYS = ("actions", "proprioception", "patch_points")  # the fields a counterpart carries as <key>_cf
 
 
 def pair_batch(inputs, num_timesteps, suffix="_cf"):

@@ -101,3 +101,13 @@ def test_given_timesteps_are_used():
     b = policy(**x, timesteps=t.clone())
     c = policy(**x, timesteps=torch.full((B,), 10))
     assert torch.allclose(a, b) and not torch.allclose(a, c)
+
+
+def test_pairs_of_a_4d_position_policy_carry_their_patch_points():
+    own = torch.rand(B, IMAGES, 3, 8, 8)
+    x = batch(own, torch.rand(B, IMAGES, 3, 8, 8))
+    x["patch_points"], x["patch_points_cf"] = torch.rand(B, IMAGES, 4, 5), torch.rand(B, IMAGES, 4, 5)
+    out = pair_batch(x, num_timesteps=1000)
+    h = B // 2
+    assert torch.equal(out["patch_points"], torch.cat([x["patch_points"][:h], x["patch_points_cf"][:h]]))
+    assert "patch_points_cf" not in out

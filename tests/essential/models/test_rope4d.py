@@ -183,3 +183,19 @@ def test_the_kinematics_and_rope_stay_float32_in_a_bfloat16_policy(tmp_path):
     assert policy.fk._host["pos"].dtype == torch.float32
     layer = policy.transformer.layers[0].attention.pos_embed
     assert layer._inv_freq.dtype == torch.float32
+
+
+def test_the_processor_builds_a_counterparts_patch_points_in_a_batch_of_pairs():
+    params = SimpleNamespace(point_fields=["points_front", "points_wrist"], camera_names=["front", "wrist"],
+                             image_indices=[-20, 0], pair_suffix="_cf", lowdim_past_timesteps=0)  # fmt: skip
+    fake = SimpleNamespace(data_params=params, normalizer=None)
+    B = 2
+    p = {k: torch.rand(B, 2, 1024) for k in ("points_front", "points_wrist", "points_front_cf", "points_wrist_cf")}
+    lowdim = {**p, "action": torch.zeros(B, 3, 7), "state": torch.zeros(B, 3, 7), "action_cf": torch.ones(B, 3, 7),
+              "state_cf": torch.ones(B, 3, 7)}  # fmt: skip
+    out = RoboticsProcessor.add_action_and_proprioception_fields(fake, {"lowdim": lowdim}, ["action"], ["state"])
+    assert out["patch_points"].shape == out["patch_points_cf"].shape == (B, 4, 256, 5)
+    assert torch.equal(out["patch_points_cf"][:, 0, :, :4], p["points_front_cf"][:, 0].view(B, 256, 4))
+    plain = {k: v for k, v in lowdim.items() if not k.endswith("_cf")}
+    plain = RoboticsProcessor.add_action_and_proprioception_fields(fake, {"lowdim": plain}, ["action"], ["state"])
+    assert "patch_points_cf" not in plain and "actions_cf" not in plain

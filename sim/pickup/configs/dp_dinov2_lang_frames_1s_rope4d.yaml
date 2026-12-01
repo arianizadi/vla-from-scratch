@@ -6,9 +6,29 @@
 # action transformer's attention rotated by (x, y, z, t) instead of the sequence order. Trained with holes in the depth
 # from the start, about a sixth of each image (rope4d.depth_holes), as real depth has them.
 #
-# Needs a dataset with points (sim/pickup/add_points.py, preprocessed with PICKUP_ALIGNED_KEYS) and the arm's chain:
+# The default recipe since 2026-11-30 (lab notebook, "Three tests from the literature": 91 plain, 91 / 92 / 88 under the
+# held-out camera, bench and lighting against 69 / 40 / 61 / 44, grip error 4.0 mm against 9.9, three seeds each).
+# Settings, all of them needed:
+#   - every image's 16 x 16 DINOv2 patch tokens kept (no pooling: 4 images x 256 tokens), as for the plain config;
+#   - data.point_fields points_front, points_wrist: the shards must hold them at the image indices, preprocessed with
+#     PICKUP_ALIGNED_KEYS="['points_front', 'points_wrist']" from a set that add_points.py wrote (after rerender.py:
+#     add_points.py --paired <set> --out <set>_pts --from_actions --workers 16 to 20, run with the code and the arm
+#     model file the collection was made with, for a --park_reset collection; without --from_actions it re-runs the
+#     collection's expert and needs --collect_workers);
+#   - model.geometry_path: the arm's chain from the same arm model file as the data (python -m sim.pickup.kinematics
+#     --out <run dir or data dir>/geometry.json; it checks itself against MuJoCo), geometry_joints the arm's joints
+#     (6 for the AR4, 7 for the Panda);
+#   - the normalisation must have global scope (the default std): the places undo it; --data.normalization.epsilon
+#     0.05 as for every AR4 run;
+#   - depth_hole_fraction 0.1667 in training (two elliptic holes of 1.5 to 4 patches and 3% single patches per image,
+#     0.12 to 0.22 of it measured); 0 when served, policy_server.py --depth_holes F to test with holes;
+#   - the places: 400 units per metre (2.5 mm), 1 per control step, frequencies 1 to 1/200 over 8 pairs per axis
+#     (head dimension 64 split in four quarters). Patches with no depth (beyond depth.FAR, 3 m) get no place and a
+#     learned embedding.
 #   python -m sim.pickup.kinematics --out <dir>/geometry.json
-#   train.sh dp_dinov2_lang_frames_1s_rope4d <data> <run> <samples> --model.geometry_path <dir>/geometry.json
+#   train.sh dp_dinov2_lang_frames_1s_rope4d <data> <run> <samples> --model.geometry_path <dir>/geometry.json \
+#       --data.normalization.epsilon 0.05
+# Served by policy_server.py as any policy (its info says points; eval.py then renders the points with every frame).
 save_path: experiments/pickup
 wandb: false
 db_logging: false

@@ -38,15 +38,20 @@ def _from_actions(replayer, info, paired, seeds, by_seed):
 
     sigma, quiet = float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100
     tail = int(info.get("tail_steps", 0))
+    executed = info.get("_executed") or {}  # a DAgger set: seed -> its source episode, which holds what was executed
     for seed in seeds:
         source = by_seed[seed][0]  # every copy of a seed holds the same states and commands
         table = pq.read_table(Path(paired) / "data" / "chunk-000" / f"episode_{source['episode_index']:06d}.parquet",
                               columns=["state", "action"])  # fmt: skip
         states = np.array(table["state"].to_pylist(), dtype=np.float32)
         actions = np.array(table["action"].to_pylist(), dtype=np.float32)
-        noise = ActionNoise(seed, sigma, quiet) if sigma > 0 else None
         try:
-            frames = replayer.trajectory(seed, states, actions, noise=noise, tail=tail)
+            if executed:  # the policy drove: replayed from its commands (the labels are the expert's, not executed)
+                commands = pq.read_table(executed[seed], columns=["executed"])["executed"].to_pylist()
+                frames = replayer.trajectory(seed, states, np.array(commands, dtype=np.float32))
+            else:
+                noise = ActionNoise(seed, sigma, quiet) if sigma > 0 else None
+                frames = replayer.trajectory(seed, states, actions, noise=noise, tail=tail)
         except RuntimeError as e:  # does not replay: its episodes are left out (and counted), as rerender.py does
             SKIPPED.append(dict(seed=seed, reason=str(e)))
             continue
@@ -119,6 +124,13 @@ def main():
     for e in episodes:
         by_seed.setdefault(e["seed"], []).append(e)
     sources = [e for e in episodes if e.get("look", "source") == "source"]
+    if (info.get("takeover") or {}).get("dagger"):  # replayed from the source collection's executed commands
+        args.from_actions = True
+        src = paired.parent / info["rerender"]["source"]
+        info["_executed"] = {
+            e["seed"]: str(src / "data" / "chunk-000" / f"episode_{e['episode_index']:06d}.parquet")
+            for e in map(json.loads, (src / "meta" / "episodes.jsonl").read_text().splitlines())
+        }
     if args.from_actions:
         assert info.get("park_reset") and not info.get("hold_steps"), "--from_actions needs a --park_reset collection"
         seeds = sorted(by_seed)  # every seed of the set (a pick-camera set has no source episodes)
@@ -171,6 +183,7 @@ def main():
     shutil.copy(paired / "meta" / "tasks.jsonl", out / "meta" / "tasks.jsonl")
     features = dict(info.get("features", {}))
     features.update({f"points_{c}": dict(dtype="float32", shape=[GRID * GRID * 4]) for c in CAMERAS})
+    info.pop("_executed", None)
     points = dict(source=paired.name, grid=GRID, cameras=list(CAMERAS), skipped=len(skipped))
     meta = dict(info, features=features, points=dict(points, layout="x, y, z (robot base frame, metres), valid"))
     (out / "meta" / "info.json").write_text(json.dumps(meta, indent=2))

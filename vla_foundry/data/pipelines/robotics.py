@@ -145,6 +145,8 @@ def extract_robotics_fields(
             extracted_lowdim[key] = field_data
     for key in point_fields:  # depth-lifted patches, one row per image index (data.point_fields): never cropped
         extracted_lowdim[key] = lowdim_data[key]
+        if pair_suffix and key + pair_suffix in lowdim_data:  # a counterpart's (counterfactual pairs)
+            extracted_lowdim[key + pair_suffix] = lowdim_data[key + pair_suffix]
 
     # Also crop masks if cropping is enabled
     past_mask = lowdim_data.get("past_mask")

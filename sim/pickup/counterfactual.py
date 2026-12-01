@@ -39,8 +39,13 @@ def _episodes(path):
     return [json.loads(line) for line in (Path(path) / "meta" / "episodes.jsonl").read_text().splitlines()]
 
 
+POINTS = ("points_front", "points_wrist")  # add_points.py: carried when both sets have them (a 4D-position policy)
+
+
 def _table(root, index):
-    return pq.read_table(Path(root) / "data" / "chunk-000" / f"episode_{index:06d}.parquet", columns=list(COLUMNS))
+    path = Path(root) / "data" / "chunk-000" / f"episode_{index:06d}.parquet"
+    names = pq.read_schema(path).names
+    return pq.read_table(path, columns=[*COLUMNS, *(c for c in POINTS if c in names)])
 
 
 def _held(table, n):
@@ -50,12 +55,12 @@ def _held(table, n):
 
 
 def pair_table(own, other):
-    """One episode and its counterpart -> the paired episode's columns (both held to the longer length)."""
+    """One episode and its counterpart -> the paired episode's columns (both held to the longer length), with their
+    depth-lifted patches where both have them."""
     n = max(own.num_rows, other.num_rows)
     own, other = _held(own, n), _held(other, n)
-    return pa.table(
-        {**{c: own[c] for c in COLUMNS}, **{c + SUFFIX: other[c] for c in COLUMNS}}
-    )
+    columns = [*COLUMNS, *(c for c in POINTS if c in own.column_names and c in other.column_names)]
+    return pa.table({**{c: own[c] for c in columns}, **{c + SUFFIX: other[c] for c in columns}})
 
 
 def _job(args):
@@ -134,7 +139,7 @@ def main():
     with open(out / "meta" / "tasks.jsonl", "w") as f:
         f.writelines(json.dumps(dict(task_index=i, task=t)) + "\n" for t, i in tasks.items())
     features = dict(info_o["features"])
-    features.update({k + SUFFIX: v for k, v in info_o["features"].items() if k in COLUMNS})
+    features.update({k + SUFFIX: v for k, v in info_o["features"].items() if k in COLUMNS or k in POINTS})
     meta = dict(
         info_o,
         features=features,

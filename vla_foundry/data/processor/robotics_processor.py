@@ -163,19 +163,22 @@ class RoboticsProcessor:
         # depth-lifted patches (data.point_fields): [B, images, patches, 5] in the order of the images (image_names:
         # every camera at the first image index, then at the next), the fifth number the image's time offset
         points = list(getattr(self.data_params, "point_fields", []) or [])
-        if points:
+        pair = getattr(self.data_params, "pair_suffix", "")
+        for suffix in ["", pair] if pair else [""]:
+            if not points or (suffix and not all(k + suffix in batch["lowdim"] for k in points)):
+                continue  # (a counterpart's patches only in a batch of pairs)
             per_camera = {}
             for key in points:
                 camera = key.removeprefix("points_")
                 if camera not in self.data_params.camera_names:
                     raise KeyError(f"point field {key}: no camera {camera} in {self.data_params.camera_names}")
-                per_camera[camera] = batch["lowdim"][key]  # [B, image indices, patches * 4]
+                per_camera[camera] = batch["lowdim"][key + suffix]  # [B, image indices, patches * 4]
             parts = []
             for i, offset in enumerate(self.data_params.image_indices):
                 for camera in self.data_params.camera_names:
                     p = per_camera[camera][:, i].reshape(per_camera[camera].shape[0], -1, 4).float()
                     parts.append(torch.cat([p, torch.full_like(p[..., :1], float(offset))], dim=-1))
-            batch["patch_points"] = torch.stack(parts, dim=1)
+            batch["patch_points" + suffix] = torch.stack(parts, dim=1)
 
         # a batch of counterfactual pairs (data.pair_suffix): the counterparts' actions and proprioception
         pair = getattr(self.data_params, "pair_suffix", "")
