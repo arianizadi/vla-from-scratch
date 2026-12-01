@@ -2894,8 +2894,9 @@ tool's patches, a CLIP photo-against-render score, and flicker on the clips.
 research only; this project is open-source, non-commercial research, so since 2026-12-01 it may make training data too, and it made the cross-generator evaluation set); SAM 2.1 (Apache-2.0); CLIP ViT-B/32 (MIT);
 Cosmos3-Nano-Sim-Transfer (OpenMDW-1.1, commercial use allowed). Cosmos3-Nano-Sim-Transfer does not run in diffusers
 (its pipeline exists only in vLLM-Omni and SGLang servers, which need Docker here): it needs NVIDIA's cosmos-framework
-(installed in its own environment, not yet run). For the generated-room track: FlashWorld is CC BY-NC-SA, and every
-HunyuanWorld licence forbids using its outputs to improve another model, so their scenes cannot train a policy. Rooms
+(installed in its own environment, not yet run). For the generated-room track: FlashWorld is CC BY-NC-SA (allowed here since 2026-12-01: non-commercial research;
+never used), and every HunyuanWorld licence forbids using its outputs to improve another model, so its scenes cannot
+train a policy (excluded). Rooms
 track, Apache-2.0: Wan2.2-Fun-5B-Control-Camera, MapAnything (its Apache variant), gsplat. On trial for faster rooms:
 SANA-Video 2.0 5B (Apache-2.0), whose VAE is LTX 2.3's (**LTX-2 community licence**, its own terms on commercial
 use: to be read before rooms made with it train anything shipped) and whose text encoder is Gemma 2 2B (Gemma terms).
@@ -3149,8 +3150,36 @@ then three held-out-room layouts side by side, procedural | mix | rooms only). A
 held-out rooms re-rendered at 720 px from the rollouts' states (the policy itself sees 224 px), a slow orbit mid-grip,
 and the numbers; its 8 rollouts (seeds 1000000 to 1000007) solved 3, in line with the card's 23 of 50.
 
-**Next: generated rooms on the 4D-position recipe (planned, to launch when the seed-42 rooms and mix results are
-in).** Depth-lifted image tokens with 4D rotary positions are now the default recipe (test 2:
+**Closing the photoreal track (2026-11-30 PST, the coordinator's decision with the user).** The track is scaled down to
+a side check. What stands: on one seed, mixing generated rooms into the simulator's frames (25% of the samples) kept
+every simulator score (plain 36 against 33 of 50) and solved 23 of 50 in held-out generated rooms against the standard
+policy's 10; open-loop error on FLUX repaints, a generator neither arm trained on, was 33% lower. Rooms alone, without
+the simulator's clean frames, fail everywhere, their own training rooms included (1 of 30). Seeds 43 (all three arms)
+and 44 (mix) finish training and are carded on the same cells; their numbers are added here and nothing else is
+started: not rooms v3 or new rooms, not rooms + 4D RoPE, not the klein training arm, not the which-test study (the
+plans above stay as written, unrun).
+
+Honest limits of the result:
+
+- **The rooms are generated, and it shows.** A room is one generated seed image lifted to 3D Gaussians from three
+  generated orbit videos (Qwen-Image-Edit seed, Wan2.2-Fun camera videos, MapAnything, gsplat). They have no ceiling
+  (the orbits never look up), the generated bench is smaller than the simulator's, so the wrist camera sees past its
+  edge near the grip, and the splat is soft: the wrist camera's close views are a blur, and nothing in a room casts a
+  shadow on the arm or the objects, which stay the simulator's (composited in front of the room).
+- **The test is in generated rooms, not real ones.** Rooms 04 to 07 are held out from training, but they come from
+  the same pipeline as rooms 00 to 03, with the same artefacts; a policy can learn the pipeline's look rather than
+  "real". The only out-of-pipeline evidence is open loop on FLUX repaints (40 pairs, one seed). Neither is a real
+  camera: the real bench and arm decide.
+- **One seed** for every closed-loop number above, 50 episodes per cell (the mix arm's 23 of 50 has a 95% interval of
+  33 to 60%, the procedural arm's 10 of 50 one of 11 to 33%).
+- **The policies' inputs are 224 px**; the films are re-rendered at 720 to 768 px from the rollouts' states, and the
+  klein look in the showcase is a repaint for viewing only (no policy saw it).
+
+Films (not in the repo: they show the private arm model): `vla-ar4-13` (phase B, seed 42), `vla-ar4-14` (the
+rooms at 720 px), `vla-ar4-15` (the klein showcase: the standard and the mix policy on the same held-out-room episodes,
+repainted by FLUX.2-klein; one episode in three looks; the numbers).
+
+**Next: generated rooms on the 4D-position recipe (planned; not run: the track closed, above).** Depth-lifted image tokens with 4D rotary positions are now the default recipe (test 2:
 `dp_dinov2_lang_frames_1s_rope4d`, DINOv2, the pick-camera sets with every frame's patch points, holes in about a
 sixth of each image in training). Phase B's arms finish as planned on the old recipe (they measure photoreal looks
 alone); then three arms on the new one, same trajectories and frame counts, 5M samples, DART 0.6, seeds 42 to 44:
