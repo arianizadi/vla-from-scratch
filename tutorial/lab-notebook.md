@@ -3124,6 +3124,28 @@ and on the held-out rooms 32% below (0.0088 against 0.0130), at 15% more on the 
 0.0053, within two standard errors); the rooms arm is 27% and 40% below on those, and twice the procedural arm's error
 on the simulator's frames (0.0119), which it never trained on plain.
 
+**Phase B, seed 42, closed loop** (final checkpoint, averaged weights; `pick_target`, 50 episodes per cell, layouts from
+1,000,000, random starts; the held-out rooms are rooms 04 to 07, bank B, drawn live by the `room` scenario, one per
+episode; every arm evaluated by the same code, so the procedural run's 33 here against the port's 30 is the
+evaluator's noise):
+
+| Arm | plain | lighting/test | camera/test | bench/test | held-out rooms |
+|---|---|---|---|---|---|
+| procedural (the port's run) | 33 (52-78%) | 23 | 20 | 23 | 10 (11-33%) |
+| rooms only | 2 | 0 | 2 | 1 | 2 |
+| **mix (rooms as 25% of the samples)** | 36 (58-83%) | 23 | 22 | 24 | **23 (33-60%)** |
+
+The mix arm matches the procedural arm on every look of the simulator's and solves 13 more of 50 in generated rooms it
+never saw (the intervals do not overlap); in those rooms the procedural arm closes a median 31.6 mm from the object,
+the mix arm 15.0 mm. With the open-loop result on FLUX repaints (33% lower error), it is the first evidence here that
+real-looking rooms in the data carry over to real-looking scenes, at no cost on the simulator's own. **The rooms-only
+arm fails everywhere** (2 of 50 in held-out rooms too): it closes 41 to 85 mm from the object (median) and on the wrong
+object in 6 to 12% of episodes, though its open-loop error on held-out pairs was moderate (0.0078 on held-out rooms):
+without the simulator's clean frames the policy does not learn to place the jaws to the few millimetres the pick needs.
+Whether it fails in its own training rooms too is being measured (room/train, 30 episodes). One seed: seeds 43 of
+rooms and mix and 43 of procedural are training. Film: `vla-ar4-13-generated-rooms-phase-b-seed42.mp4` (the card,
+then three held-out-room layouts side by side, procedural | mix | rooms only).
+
 **Next: generated rooms on the 4D-position recipe (planned, to launch when the seed-42 rooms and mix results are
 in).** Depth-lifted image tokens with 4D rotary positions are now the default recipe (test 2:
 `dp_dinov2_lang_frames_1s_rope4d`, DINOv2, the pick-camera sets with every frame's patch points, holes in about a

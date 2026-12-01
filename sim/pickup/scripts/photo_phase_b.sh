@@ -73,7 +73,7 @@ card)
     [ -f "$out/results.json" ] && continue
     args=(--random_start --leaf_fix)
     [ "$sc" != plain ] && args+=(--scenario "$sc")
-    if [ "$sc" = room/test ]; then export PICKUP_SIM_PYTHON="$PHOTO3D_PY"; else unset PICKUP_SIM_PYTHON; fi
+    case $sc in room*) export PICKUP_SIM_PYTHON="$PHOTO3D_PY" ;; *) unset PICKUP_SIM_PYTHON ;; esac
     PICKUP_CHECKPOINT=$ckpt PICKUP_WEIGHTS=ema PICKUP_OUT=$out \
       sim/pickup/scripts/eval.sh "$exp" pick_target "${PHOTO_EPISODES:-50}" "${args[@]}"
   done ;;
