@@ -3380,6 +3380,28 @@ rasterised-looks DINOv3 pick run at checkpoint 4 (not an arm of this experiment)
 1.34 s each with every frame drawn for the video, 0/3, closing a median 21 mm from the named object. Film for the
 user: `vla-ar4-05-pathtraced-closed-loop-test.mp4`.
 
+**Planned next: path tracing on the depth-lifted 4D-position recipe** (decided 2026-11-30; launched once the three
+arms above have their seed-42 results). Depth-lifted image tokens with 4D rotary positions (`rope4d`, from the sota
+work) are now the default recipe, so the three arms above measure path tracing on the old one. The follow-up asks the
+same question on the new recipe: **4D RoPE on path-traced frames against 4D RoPE alone**, at equal frames, three seeds,
+the same evaluations (with points in the loop).
+- **The points of a path-traced frame come from the path tracer's own depth**, not MuJoCo's. The geometry is the same,
+  but two of MuJoCo's rasteriser rules do not hold for a lens: its 5.4 cm near plane and back-face culling make the
+  wrist camera see the floor through the bench when it is within 5 cm of it (every grip), so MuJoCo's depth puts those
+  patches 0.76 m too low; and the path-traced wrist image carries barrel distortion (k1 -0.02 to -0.10, up to about 11
+  pixels at the corners, most of a 16-pixel patch). A depth-only Cycles pass of each copy (its look's camera, no light,
+  1 sample per pixel: cheap) gives the Z pass; the wrist's depth is distorted exactly as its image is (`post.distort`,
+  nearest sample), Cycles' distance along the ray is turned into planar depth, and each patch centre is lifted with the
+  exported camera pose and field of view (`depth.PatchPoints.lift_pixels`), columns `points_front` and
+  `points_wrist` as `add_points.py` writes them. The path-traced copies already written keep their images; only the
+  points are added.
+- **The baseline** is the 4D-RoPE recipe on the same 500 + 500 demonstrations' rasterised pick-camera copies with
+  their points (the sota sets `*_pc_pts`, composed to sources 0 to 499), against the path-traced arm that wins on the
+  old recipe (path-traced only, or mixed), in the 4D-RoPE configuration (`dp_dinov2_lang_frames_1s_rope4d`).
+- **What it will also measure:** how often MuJoCo's near plane corrupts the default recipe's wrist points (the share
+  of wrist patches whose MuJoCo depth disagrees with Cycles' by more than 5 cm), which bears on the default recipe
+  itself.
+
 ### The AR4 pick phase, closed
 
 2026-11-30, machine B. `pick_target` on the AR4 with the recipe (frozen encoder at 224 px, 1 s memory, paired looks,
