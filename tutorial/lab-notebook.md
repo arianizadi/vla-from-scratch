@@ -3145,7 +3145,12 @@ far wall on the simulator's floor). Checks before any run: the merged depth equa
 object and bench pixel; the room's patches lie on the splat's surfaces (a top view of the lifted points against the
 splat's means); a run of 30k samples served end to end with points, as test 2's check was. Questions it answers: do
 generated rooms still help when geometry alone already closes most of the simulator's look gap, on the FLUX
-repaints, the held-out rooms and the report card; and does 4D help the rooms arm on photographs.
+repaints, the held-out rooms and the report card; and does 4D help the rooms arm on photographs. Built and first
+checked (one evaluation layout, held-out room07, its first frame): of the 256 front patches, 236 have the same point
+as in the plain simulator (the arm, the objects, the bench) and 20 the splat's (5th to 95th percentile height -0.11 to
+-0.04 m: the generated bench's front and below it, where the simulator has nothing within reach: 243 valid patches
+plain, 256 in the room); of the wrist camera's, 196 the same and the rest the room's (heights -0.01 to 0.17 m), 234
+valid against 180.
 
 
 **Operations, 2026-11-30.** One GPU of machine B developed a hardware fault ("requires reset", not fixable without
