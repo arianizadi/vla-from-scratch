@@ -32,5 +32,8 @@ Changes made for simulation:
   straight down 30 cm in front of the base, 20 cm up: a generic pose).
 
 The joint frame is the URDF's, not a real arm's firmware frame: joint angles from
-this model do not transfer to a real AR4. For that, point `PICKUP_ARM_XML` at a
-model of your arm with the same names (see `sim/pickup/robot.py`).
+this model do not transfer to a real AR4. It is no longer the default: the real
+arm's calibrated model, in its firmware frame, is (`../../ar4_calibrated/`). Use
+this stand-in with `PICKUP_ARM_XML=sim/pickup/assets/third_party/annin_ar4/ar4.xml`,
+or point `PICKUP_ARM_XML` at a model of your own arm with the same names (see
+`sim/pickup/robot.py`).

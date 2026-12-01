@@ -1,0 +1,144 @@
+<mujoco model="ar4_mk3_calibrated">
+  <default>
+    <default class="robot">
+      <default class="motor">
+        <joint armature="0.1" frictionloss="0.1" actuatorfrcrange="-25.0 25.0" />
+        <motor ctrlrange="-25.0 25.0" />
+      </default>
+      <default class="visual">
+        <geom material="visualgeom" contype="0" conaffinity="0" group="2" />
+      </default>
+      <default class="collision">
+        <geom condim="6" friction="0.8 0.02 0.01" group="3" />
+      </default>
+    </default>
+  </default>
+
+  <compiler angle="radian" meshdir="meshes" />
+
+  <asset>
+    <material name="black" rgba="0.0 0.0 0.0 1.0" />
+    <material name="blue" rgba="0.020 0.032 0.171 1.0" />
+    <material name="white" rgba="0.631 0.665 0.831 1.0" />
+    <material name="grey" rgba="0.5 0.5 0.5 1.0" />
+    <material name="default_material" rgba="0.7 0.7 0.7 1" />
+    <mesh name="base_link.stl" file="base_link.stl" />
+    <mesh name="base_link_bottom.stl" file="base_link_bottom.stl" />
+    <mesh name="base_link_motor.stl" file="base_link_motor.stl" />
+    <mesh name="link_1.stl" file="link_1.stl" />
+    <mesh name="link_1_motor.stl" file="link_1_motor.stl" />
+    <mesh name="link_2.stl" file="link_2.stl" />
+    <mesh name="link_2_motor.stl" file="link_2_motor.stl" />
+    <mesh name="link_2_cover.stl" file="link_2_cover.stl" />
+    <mesh name="link_2_cover_logo.stl" file="link_2_cover_logo.stl" />
+    <mesh name="link_3.stl" file="link_3.stl" />
+    <mesh name="link_3_motor.stl" file="link_3_motor.stl" />
+    <mesh name="link_3_misc.stl" file="link_3_misc.stl" />
+    <mesh name="link_4.stl" file="link_4.stl" />
+    <mesh name="link_4_motor.stl" file="link_4_motor.stl" />
+    <mesh name="link_5.stl" file="link_5.stl" />
+    <mesh name="link_5_motor.stl" file="link_5_motor.stl" />
+    <mesh name="link_6.stl" file="link_6.stl" />
+    
+    <mesh name="wrist_mount_r2_adapter.stl" file="wrist_mount_r2/adapter_m.stl" />
+    <mesh name="wrist_mount_r2_bracket.stl" file="wrist_mount_r2/camera_bracket_m.stl" />
+    <mesh name="wrist_mount_r2_camera_envelope.stl" file="wrist_mount_r2/camera_envelope_m.stl" />
+    <mesh name="wrist_mount_r2_connector_envelope.stl" file="wrist_mount_r2/connector_envelope_m.stl" />
+  <mesh name="gripper_base_link.stl" file="gripper_base_link.stl" /><mesh name="gripper_jaw1_link.stl" file="gripper_jaw1_link.stl" /><mesh name="gripper_jaw2_link.stl" file="gripper_jaw2_link.stl" /></asset>
+
+  <worldbody>
+    <body name="base_link" pos="0.00000000 0.00000000 0.00000000" quat="1 0 0 0" childclass="robot">
+      <inertial pos="-0.05 0.0 0.02" quat="1.0 0.0 0.0 0.0" mass="0.7102" diaginertia="0.0007397916666666669 0.0035569183333333337 0.004000793333333333" />
+      <geom name="base_link_collision_0" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 0.0 0.7071080798594735" type="mesh" mesh="base_link.stl" class="collision" margin="0.0002" />
+      <geom name="base_link_collision_1" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 0.0 0.7071080798594735" type="mesh" mesh="base_link_bottom.stl" class="collision" margin="0.0002" />
+      <geom name="base_link_collision_2" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 0.0 0.7071080798594735" type="mesh" mesh="base_link_motor.stl" class="collision" margin="0.0002" />
+      <geom name="base_link_visual_0" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 0.0 0.7071080798594735" material="grey" type="mesh" mesh="base_link.stl" class="visual" />
+      <geom name="base_link_visual_1" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 0.0 0.7071080798594735" material="blue" type="mesh" mesh="base_link_bottom.stl" class="visual" />
+      <geom name="base_link_visual_2" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 0.0 0.7071080798594735" material="black" type="mesh" mesh="base_link_motor.stl" class="visual" />
+      <body name="link_1" pos="0 -0 0.16977" quat="1 0 0 0">
+        <joint name="joint_1" type="hinge" class="motor" range="-2.96705972839 2.96705972839" axis="0 0 1" damping="0.1" armature="0.01" frictionloss="0.05" actuatorfrcrange="-55 55" />
+        <inertial pos="0.04 -0.01 -0.06977" quat="0.932875984215 0.294134545847 0.198288901686 -0.0625202245859" mass="0.88065" diaginertia="0.003669375000000001 0.003669375000000001 0.0014677500000000005" />
+        <geom name="link_1_collision_0" pos="0 0 -0.16977" quat="3.27579306468e-05 0.707105481752 0.707108079101 3.27580509736e-05" type="mesh" mesh="link_1.stl" class="collision" margin="0.0002" />
+        <geom name="link_1_collision_1" pos="0 0 -0.16977" quat="3.27579306468e-05 0.707105481752 0.707108079101 3.27580509736e-05" type="mesh" mesh="link_1_motor.stl" class="collision" margin="0.0002" />
+        <geom name="link_1_visual_0" pos="0 0 -0.16977" quat="3.27579306468e-05 0.707105481752 0.707108079101 3.27580509736e-05" material="grey" type="mesh" mesh="link_1.stl" class="visual" />
+        <geom name="link_1_visual_1" pos="0 0 -0.16977" quat="3.27579306468e-05 0.707105481752 0.707108079101 3.27580509736e-05" material="black" type="mesh" mesh="link_1_motor.stl" class="visual" />
+        <body name="link_2" pos="0.0642 0 0" quat="0.5 -0.5 -0.5 -0.5">
+          <joint name="joint_2" type="hinge" class="motor" range="-0.666715774262 1.57079632679" axis="0 0 1" damping="0.1" armature="0.01" frictionloss="0.05" actuatorfrcrange="-65 65" />
+          <inertial pos="0.15 -3.33066907388e-17 0.03" quat="0.707106781187 0 0 0.707106781187" mass="0.57738" diaginertia="0.0067168539999999995 0.0009623000000000001 0.0067168539999999995" />
+          <geom name="link_2_collision_0" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" type="mesh" mesh="link_2.stl" class="collision" margin="0.0002" />
+          <geom name="link_2_collision_1" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" type="mesh" mesh="link_2_motor.stl" class="collision" margin="0.0002" />
+          <geom name="link_2_collision_2" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" type="mesh" mesh="link_2_cover.stl" class="collision" margin="0.0002" />
+          <geom name="link_2_collision_3" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" type="mesh" mesh="link_2_cover_logo.stl" class="collision" margin="0.0002" />
+          <geom name="link_2_visual_0" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" material="grey" type="mesh" mesh="link_2.stl" class="visual" />
+          <geom name="link_2_visual_1" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" material="black" type="mesh" mesh="link_2_motor.stl" class="visual" />
+          <geom name="link_2_visual_2" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" material="white" type="mesh" mesh="link_2_cover.stl" class="visual" />
+          <geom name="link_2_visual_3" pos="0 0 0" quat="3.27579908103e-05 -0.707106780428 0.707106780428 3.27579908103e-05" material="blue" type="mesh" mesh="link_2_cover_logo.stl" class="visual" />
+          <body name="link_3" pos="0.305 -0 0" quat="1 0 0 0">
+            <joint name="joint_3" type="hinge" class="motor" range="-0.977384381117 3.14159265359" axis="0 0 1" damping="0.1" armature="0.01" frictionloss="0.05" actuatorfrcrange="-40 40" />
+            <inertial pos="-0.01 0.0 0.0" quat="1.0 0.0 0.0 0.0" mass="0.1787" diaginertia="0.0002516691666666666 0.00018614583333333336 0.00036335666666666665" />
+            <geom name="link_3_collision_0" pos="0.0 0.0 0.0" quat="3.27579306467916e-05 0.7071054817524514 0.7071080791006858 3.275805097361062e-05" type="mesh" mesh="link_3.stl" class="collision" margin="0.0002" />
+            <geom name="link_3_collision_1" pos="0.0 0.0 0.0" quat="3.27579306467916e-05 0.7071054817524514 0.7071080791006858 3.275805097361062e-05" type="mesh" mesh="link_3_motor.stl" class="collision" margin="0.0002" />
+            <geom name="link_3_collision_2" pos="0.0 0.0 0.0" quat="3.27579306467916e-05 0.7071054817524514 0.7071080791006858 3.275805097361062e-05" type="mesh" mesh="link_3_misc.stl" class="collision" margin="0.0002" />
+            <geom name="link_3_visual_0" pos="0.0 0.0 0.0" quat="3.27579306467916e-05 0.7071054817524514 0.7071080791006858 3.275805097361062e-05" material="grey" type="mesh" mesh="link_3.stl" class="visual" />
+            <geom name="link_3_visual_1" pos="0.0 0.0 0.0" quat="3.27579306467916e-05 0.7071054817524514 0.7071080791006858 3.275805097361062e-05" material="black" type="mesh" mesh="link_3_motor.stl" class="visual" />
+            <geom name="link_3_visual_2" pos="0.0 0.0 0.0" quat="3.27579306467916e-05 0.7071054817524514 0.7071080791006858 3.275805097361062e-05" material="black" type="mesh" mesh="link_3_misc.stl" class="visual" />
+            <body name="link_4" pos="0 0.22263 1.36321558447e-17" quat="0.707106781187 -0.707106781187 0 0">
+              <joint name="joint_4" type="hinge" class="motor" range="-2.96705972839 2.96705972839" axis="0 0 1" damping="0.1" armature="0.01" frictionloss="0.05" actuatorfrcrange="-15 15" />
+              <inertial pos="0 0 -0.14263" quat="1 0 0 0" mass="0.34936" diaginertia="0.003086013333333334 0.003086013333333334 0.000209616" />
+              <geom name="link_4_collision_0" pos="0 0 -0.22263" quat="4.632679488e-05 0 0.999999998927 0" type="mesh" mesh="link_4.stl" class="collision" margin="0.0002" />
+              <geom name="link_4_collision_1" pos="0 0 -0.22263" quat="4.632679488e-05 0 0.999999998927 0" type="mesh" mesh="link_4_motor.stl" class="collision" margin="0.0002" />
+              <geom name="link_4_visual_0" pos="0 0 -0.22263" quat="4.632679488e-05 0 0.999999998927 0" material="grey" type="mesh" mesh="link_4.stl" class="visual" />
+              <geom name="link_4_visual_1" pos="0 0 -0.22263" quat="4.632679488e-05 0 0.999999998927 0" material="black" type="mesh" mesh="link_4_motor.stl" class="visual" />
+              <body name="link_5" pos="0 -0 0" quat="0.707106781187 0.707106781187 0 0">
+                <joint name="joint_5" type="hinge" class="motor" range="-2.18166156499 1.53588974176" axis="0 0 1" damping="0.1" armature="0.01" frictionloss="0.05" actuatorfrcrange="-10 10" />
+                <inertial pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" mass="0.11562" diaginertia="7.708e-05 0.000158014 0.00011176600000000001" />
+                <geom name="link_5_collision_0" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 -0.7071080798594735 0.0" type="mesh" mesh="link_5.stl" class="collision" margin="0.0002" />
+                <geom name="link_5_collision_1" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 -0.7071080798594735 0.0" type="mesh" mesh="link_5_motor.stl" class="collision" margin="0.0002" />
+                <geom name="link_5_visual_0" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 -0.7071080798594735 0.0" material="grey" type="mesh" mesh="link_5.stl" class="visual" />
+                <geom name="link_5_visual_1" pos="0.0 0.0 0.0" quat="0.7071054825112363 0.0 -0.7071080798594735 0.0" material="black" type="mesh" mesh="link_5_motor.stl" class="visual" />
+                <body name="link_6" pos="0 0.041 2.51052593825e-18" quat="4.32978028118e-17 -4.32978028118e-17 0.707106781187 0.707106781187">
+                  <joint name="joint_6" type="hinge" class="motor" range="0 5.67232006898" axis="0 0 1" damping="0.1" armature="0.01" frictionloss="0.05" actuatorfrcrange="-8 8" />
+                  
+                  <camera name="wrist" pos="0 0.11561 0.05080" quat="0 0 0.829038 0.559193" fovy="51" />
+                  <inertial pos="0.0 0.0 -0.01" quat="1.0 0.0 0.0 0.0" mass="0.013863" diaginertia="9.242000000000001e-07 2.3105e-06 2.3105e-06" />
+                  <geom name="link_6_collision" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" type="mesh" mesh="link_6.stl" class="collision" margin="0.0002" />
+                  <geom name="link_6_visual" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" material="grey" type="mesh" mesh="link_6.stl" class="visual" />
+                  
+                  <geom name="wrist_mount_r2_adapter_visual" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" material="white" type="mesh" mesh="wrist_mount_r2_adapter.stl" class="visual" />
+                  <geom name="wrist_mount_r2_adapter_collision" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" type="mesh" mesh="wrist_mount_r2_adapter.stl" class="collision" margin="0.0002" />
+                  <geom name="wrist_mount_r2_bracket_visual" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" material="blue" type="mesh" mesh="wrist_mount_r2_bracket.stl" class="visual" />
+                  <geom name="wrist_mount_r2_bracket_collision" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" type="mesh" mesh="wrist_mount_r2_bracket.stl" class="collision" margin="0.0002" />
+                  <geom name="wrist_mount_r2_camera_envelope_visual" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" material="black" type="mesh" mesh="wrist_mount_r2_camera_envelope.stl" class="visual" />
+                  <geom name="wrist_mount_r2_camera_envelope_collision" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" type="mesh" mesh="wrist_mount_r2_camera_envelope.stl" class="collision" margin="0.0002" />
+                  <geom name="wrist_mount_r2_connector_envelope_visual" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" material="black" type="mesh" mesh="wrist_mount_r2_connector_envelope.stl" class="visual" />
+                  <geom name="wrist_mount_r2_connector_envelope_collision" pos="0.0 0.0 0.0" quat="1.0 0.0 0.0 0.0" type="mesh" mesh="wrist_mount_r2_connector_envelope.stl" class="collision" margin="0.0002" />
+                <site name="flange" pos="0 0 0" size="0.002" rgba="0 1 0 0" /><body name="gripper_base"><inertial mass="0.08" pos="-0.00073621 -0.00435302 0.02341392" fullinertia="2.375e-05 4.254e-05 4.082e-05 -1.7e-07 -2e-08 2.9e-07" /><geom name="gripper_base_visual" type="mesh" mesh="gripper_base_link.stl" quat="0.707106781187 -0.707106781187 0 0" rgba="0.4 0.42 0.45 1" contype="0" conaffinity="0" mass="0.08" /><geom name="gripper_base_collision" type="box" pos="0 0 0.0234" size="0.036 0.0229 0.02335" rgba="0.4 0.4 0.4 0" group="3" mass="0" /><body name="left_jaw_body" pos="-0.014 0 0.036"><joint name="left_jaw" type="slide" axis="1 0 0" range="0 0.014" damping="0.1" armature="0.001" /><inertial pos="0 0 0.012" mass="0.01" diaginertia="1.2e-06 1.2e-06 1.2e-06" /><geom name="left_jaw_visual" type="mesh" mesh="gripper_jaw1_link.stl" quat="0.707106781187 -0.707106781187 0 0" rgba="0.09 0.09 0.1 1" contype="0" conaffinity="0" mass="0" /><geom name="left_jaw_pad" type="box" pos="-0.0025 0 0.025175" size="0.0025 0.01 0.003" rgba="0.1 0.1 0.1 1" friction="1.3 0.02 0.002" condim="6" solref="0.006 1" solimp="0.95 0.99 0.001" margin="0.0001" mass="0" /></body><body name="right_jaw_body" pos="0.014 0 0.036"><joint name="right_jaw" type="slide" axis="-1 0 0" range="0 0.014" damping="0.1" armature="0.001" /><inertial pos="0 0 0.012" mass="0.01" diaginertia="1.2e-06 1.2e-06 1.2e-06" /><geom name="right_jaw_visual" type="mesh" mesh="gripper_jaw2_link.stl" quat="4.32978028118e-17 -4.32978028118e-17 0.707106781187 -0.707106781187" rgba="0.09 0.09 0.1 1" contype="0" conaffinity="0" mass="0" /><geom name="right_jaw_pad" type="box" pos="0.0025 0 0.025175" size="0.0025 0.01 0.003" rgba="0.1 0.1 0.1 1" friction="1.3 0.02 0.002" condim="6" solref="0.006 1" solimp="0.95 0.99 0.001" margin="0.0001" mass="0" /></body></body><site name="tcp" pos="0 0 0.061175" size="0.002" rgba="0 1 0 0" /></body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <site name="base_link_site" pos="0 0 0" quat="1 0 0 0" />
+      <camera name="front_camera" mode="track" fovy="90.0" quat="4.329780281177467e-17 4.329780281177466e-17 0.7071067811865475 0.7071067811865476" pos="0.0 2.0 0.5" />
+      <camera name="side_camera" mode="track" fovy="90.0" quat="-0.5 -0.4999999999999999 0.5 0.5000000000000001" pos="-2.0 0.0 0.5" />
+    </body>
+  </worldbody>
+
+  <actuator><position name="joint_1_ctrl" joint="joint_1" kp="2000.0" kv="70.0" ctrlrange="-2.96705972839 2.96705972839" forcerange="-55 55" /><position name="joint_2_ctrl" joint="joint_2" kp="2500.0" kv="80.0" ctrlrange="-0.666715774262 1.57079632679" forcerange="-65 65" /><position name="joint_3_ctrl" joint="joint_3" kp="1800.0" kv="60.0" ctrlrange="-0.977384381117 3.14159265359" forcerange="-40 40" /><position name="joint_4_ctrl" joint="joint_4" kp="600.0" kv="24.0" ctrlrange="-2.96705972839 2.96705972839" forcerange="-15 15" /><position name="joint_5_ctrl" joint="joint_5" kp="400.0" kv="16.0" ctrlrange="-2.18166156499 1.53588974176" forcerange="-10 10" /><position name="joint_6_ctrl" joint="joint_6" kp="250.0" kv="12.0" ctrlrange="0 5.67232006898" forcerange="-8 8" /><position name="gripper" joint="left_jaw" gear="71.42857142857143" kp="0.784" kv="0.0023520000000000004" ctrlrange="0 1" forcerange="-0.336 0.336" /></actuator><contact>
+    <exclude body1="base_link" body2="link_1" />
+    <exclude body1="link_1" body2="link_2" />
+    <exclude body1="link_2" body2="link_3" />
+    <exclude body1="link_2" body2="link_4" />
+    <exclude body1="link_3" body2="link_4" />
+    <exclude body1="link_4" body2="link_5" />
+    <exclude body1="link_4" body2="link_6" />
+    <exclude body1="link_5" body2="link_6" />
+  </contact>
+
+  <sensor>
+    <framepos name="base_link_pos" objtype="site" objname="base_link_site" />
+    <framequat name="base_link_quat" objtype="site" objname="base_link_site" />
+    <framelinvel name="base_link_vel" objtype="site" objname="base_link_site" />
+    <frameangvel name="base_link_ang_vel" objtype="site" objname="base_link_site" />
+  </sensor>
+<equality><joint joint1="left_jaw" joint2="right_jaw" polycoef="0 1 0 0 0" solref="0.004 1" solimp="0.99 0.999 0.0001" /></equality><keyframe><key name="home" qpos="-1.658063 0.610865 0.261799 0.000000 0.698132 3.490659 0.000000 0.000000" ctrl="-1.658063 0.610865 0.261799 0.000000 0.698132 3.490659 0.000000" /></keyframe></mujoco>

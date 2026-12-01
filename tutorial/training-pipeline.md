@@ -636,7 +636,7 @@ The table is what had to change, in the order it was found; everything else carr
 
 | Needed | What, and how it showed | Where |
 |---|---|---|
-| The arm chosen per process | `PICKUP_ARM` (`ar4`, default, or `panda`) and `PICKUP_ARM_XML` (default: the public AR4 stand-in transcribed from the MIT ROS description; for the real arm, its calibrated model, kept private). Joint names, limits, the home pose (a keyframe `home`), the gripper's travel and which end is open are read from the model, never copied into code | `sim/pickup/robot.py` |
+| The arm chosen per process | `PICKUP_ARM` (`ar4`, default, or `panda`) and `PICKUP_ARM_XML` (default: the real arm's calibrated model, `sim/pickup/assets/ar4_calibrated/ar4.xml`, in its firmware joint frame; the stand-in transcribed from the MIT ROS description, `assets/third_party/annin_ar4/ar4.xml`, as an alternative). Joint names, limits, the home pose (a keyframe `home`), the gripper's travel and which end is open are read from the model, never copied into code | `sim/pickup/robot.py` |
 | Action and state size | 7-D for the AR4 (6 joint targets, then the gripper 1 = open, 0 = shut; the model's own gripper control runs the other way and is mapped), 8-D for the Panda; every `[:7]`, `[7]` and `255` went | `env.py`, `collect.py`, `eval.py`; the configs read the size from the shards |
 | The tool frame | a `grip` site at the model's `tcp`, turned so its y axis is the jaw joint's axis: the expert and the checks keep "y closes" | `robot.py` |
 | Integration | the AR4's stiff, strongly damped servos chatter at the force limit under explicit integration at 2 ms and the hand sags 11 mm; implicit-in-velocity integration is stable [AR4] | `robot.load_spec` |

@@ -6,7 +6,8 @@ Two kinds, chosen per process with the environment variable PICKUP_ARM:
   panda  the Franka Panda of mujoco_menagerie and its parallel gripper (the arm of everything before the AR4 port):
          seven joints and the gripper, an 8-D action.
 
-PICKUP_ARM_XML names the model file (default: the public AR4 stand-in, assets/third_party/annin_ar4/ar4.xml, or the
+PICKUP_ARM_XML names the model file (default: the real AR4's calibrated model, assets/ar4_calibrated/ar4.xml, in the
+arm's firmware joint frame; the upstream stand-in, assets/third_party/annin_ar4/ar4.xml, in the URDF's frame; or the
 menagerie Panda). An AR4 model must have joints joint_1 .. joint_6 with position actuators, a position actuator named
 `gripper` on the first jaw's slide joint (the second jaw coupled to it), jaw pads named left_jaw_pad and right_jaw_pad,
 a `tcp` site between the fingertips (tool +z out of the gripper), a `wrist` camera and a keyframe named `home`. Its
@@ -34,7 +35,8 @@ import numpy as np
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 PANDA_XML = ASSETS / "third_party" / "mujoco_menagerie" / "franka_emika_panda" / "panda.xml"
-AR4_XML = ASSETS / "third_party" / "annin_ar4" / "ar4.xml"
+AR4_XML = ASSETS / "ar4_calibrated" / "ar4.xml"  # the real arm's calibrated model (firmware joint frame)
+AR4_STANDIN_XML = ASSETS / "third_party" / "annin_ar4" / "ar4.xml"  # the URDF transcription (not a real arm's frame)
 
 ARM_KIND = os.environ.get("PICKUP_ARM", "ar4").strip().lower()
 if ARM_KIND not in ("ar4", "panda"):

@@ -2722,9 +2722,12 @@ GPU-hours held, mostly at low load; the expert and the collections run on the CP
 From 2026-11-29 the simulation trains for an Annin AR4 MK3 with its two-jaw servo gripper, the arm the policy is meant
 to run on; the Panda's work is over (its datasets are deleted, the checkpoints this notebook cites are kept). Two
 models of the arm are used: a public stand-in transcribed from the MIT-licensed ROS description
-(`sim/pickup/assets/third_party/annin_ar4/`, the URDF's joint frame), the default, and the real arm's calibrated model,
-kept private (its firmware joint frame, so that joint angles are the real arm's numbers). Every number in this
-section is the private model's unless marked "stand-in". The code: `sim/pickup/robot.py` (which arm, its joints,
+(`sim/pickup/assets/third_party/annin_ar4/`, the URDF's joint frame), and the real arm's calibrated model (its
+firmware joint frame, so that joint angles are the real arm's numbers). The calibrated model was kept private at
+first; since 2026-11-30 it is in the repository and the default (`sim/pickup/assets/ar4_calibrated/`, with the 6 mm-pad
+variant and the R2 wrist-camera mount; its README gives the calibration and the licences). Where this notebook says
+"the private model" it means this calibrated model. Every number in this section is the calibrated model's unless
+marked "stand-in". The code: `sim/pickup/robot.py` (which arm, its joints,
 gripper, tool frame and home, from the model: `PICKUP_ARM`, `PICKUP_ARM_XML`), `arm.AR4Arm` (training-pipeline.md,
 section 8, lists every change), `sim/pickup/expert_check.py` (the expert measured).
 
@@ -3253,8 +3256,8 @@ would have scored the policies on the old far camera; they were restarted from a
 checkpoint (the far-camera baselines keep evaluating from `c2446bb`, the camera they were trained on). Two pick-camera
 runs without DART data (DINOv2 and DINOv3, seed 42, 5M) were started beside the three DART ones as the DART ablation.
 Cleanup: the checkpoints of the seven far-camera pick runs stopped at 06:00 UTC (none cited here) were deleted, 9.0 GB;
-their configurations, logs and evaluation results are kept. Films for the user (not in the repo, they show the private
-model): `vla-ar4-02-pick-far-camera-diagnosis.mp4`, the first 8 episodes of the diagnostic re-run of the best
+their configurations, logs and evaluation results are kept. Films for the user (not in the repo; they show the calibrated
+model, public since 2026-11-30): `vla-ar4-02-pick-far-camera-diagnosis.mp4`, the first 8 episodes of the diagnostic re-run of the best
 far-camera checkpoint (DINOv3 seed 44, checkpoint 5: 12/50 in its evaluation, 1/8 here), unpicked.
 
 **The pick camera, first checkpoints, and what the camera sees.** At 1 to 1.5M samples (checkpoints 1 to 3 of 10, 50
