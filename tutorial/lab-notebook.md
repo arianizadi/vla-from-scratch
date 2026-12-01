@@ -3144,7 +3144,10 @@ object in 6 to 12% of episodes, though its open-loop error on held-out pairs was
 without the simulator's clean frames the policy does not learn to place the jaws to the few millimetres the pick needs.
 In its own training rooms (room/train, rooms 00 to 03, 30 episodes) it fails too: **1 of 30** (the jaws close on the named object's nearest in 30%, median miss 147 mm), where the mix arm solves **21 of 30** (70%, against 46% in held-out rooms). So the rooms-only arm is limited by training on rooms alone, not by the rooms being new. One seed: seeds 43 of
 rooms and mix and 43 of procedural are training. Film: `vla-ar4-13-generated-rooms-phase-b-seed42.mp4` (the card,
-then three held-out-room layouts side by side, procedural | mix | rooms only).
+then three held-out-room layouts side by side, procedural | mix | rooms only). A showcase film, `vla-ar4-14-generated-rooms-showcase-720p.mp4`
+(2026-12-01): one episode as MuJoCo draws it beside the same frames in a generated room, then the mix policy in
+held-out rooms re-rendered at 720 px from the rollouts' states (the policy itself sees 224 px), a slow orbit mid-grip,
+and the numbers; its 8 rollouts (seeds 1000000 to 1000007) solved 3, in line with the card's 23 of 50.
 
 **Next: generated rooms on the 4D-position recipe (planned, to launch when the seed-42 rooms and mix results are
 in).** Depth-lifted image tokens with 4D rotary positions are now the default recipe (test 2:
