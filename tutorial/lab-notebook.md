@@ -3118,6 +3118,35 @@ frames. Only 9 of the 40 pairs have all four FLUX images accepted (the front cam
 all 40; on the 9, the final procedural DINOv3 scores 0.0167 on the repaints and 0.0044 on the simulator. Single seed,
 early checkpoints: the closed-loop cards and the final checkpoints decide.
 
+**Next: generated rooms on the 4D-position recipe (planned, to launch when the seed-42 rooms and mix results are
+in).** Depth-lifted image tokens with 4D rotary positions are now the default recipe (test 2:
+`dp_dinov2_lang_frames_1s_rope4d`, DINOv2, the pick-camera sets with every frame's patch points, holes in about a
+sixth of each image in training). Phase B's arms finish as planned on the old recipe (they measure photoreal looks
+alone); then three arms on the new one, same trajectories and frame counts, 5M samples, DART 0.6, seeds 42 to 44:
+**4D alone** (the pick-camera sets with points; its seed 42 is test 2's run), **rooms + 4D**, **mix + 4D** (rooms as
+25% of the samples). Trained and scored with the same code as test 2's run.
+
+What the composites' points must be. A patch's point is the 3D point its centre pixel sees (depth.PatchPoints, from
+the depth and the camera's pose), and a composite shows the room where the simulator shows its floor and walls, so the
+points must follow what is drawn, not the simulator's scene behind it:
+
+- the arm, the gripper and the objects (drawn from the simulator): the simulator's depth;
+- the bench top (the room's bench texture laid on the simulator's bench plane): the simulator's depth, which is that
+  plane's;
+- the rest of the room (the splat, registered to the simulator's frame in metres): the splat's own rendered depth
+  (gsplat's expected depth, already returned by photo_splat.render), valid where the splat covers the pixel (alpha
+  0.5 or more) and within depth.FAR;
+- nothing (a hole: valid 0) where neither covers it, as a real depth camera leaves holes.
+
+So `photo_room_data.py` gets a points column per camera made from that merged depth with `PatchPoints.lift` (the copy's
+own room, so a copy's points differ from another's only on the room's patches), and the `room` scenario hands
+`env.get_obs` the same merged depth for the points it sends the policy (the simulator's depth would put a room's
+far wall on the simulator's floor). Checks before any run: the merged depth equals the simulator's on every arm,
+object and bench pixel; the room's patches lie on the splat's surfaces (a top view of the lifted points against the
+splat's means); a run of 30k samples served end to end with points, as test 2's check was. Questions it answers: do
+generated rooms still help when geometry alone already closes most of the simulator's look gap, on the FLUX
+repaints, the held-out rooms and the report card; and does 4D help the rooms arm on photographs.
+
 
 **Operations, 2026-11-30.** One GPU of machine B developed a hardware fault ("requires reset", not fixable without
 admin rights): the clean `prune` re-render rendering on it stopped at 246 of 256 jobs with its workers spinning and
