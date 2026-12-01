@@ -68,7 +68,7 @@ card)
   export PYTHONPATH="$PWD"  # the shared environment would import vla_foundry from another checkout
   exp=experiments/pickup/$(run)
   ckpt=$(ls "$exp"/checkpoints/checkpoint_*.pt | sort -V | tail -1)
-  for sc in plain lighting/test camera/test bench/test room/test; do
+  for sc in ${PHOTO_CARD_SCENARIOS:-plain lighting/test camera/test bench/test room/test}; do
     out=results/pickup/$(run)/pick_target_${sc//\//_}
     [ -f "$out/results.json" ] && continue
     args=(--random_start --leaf_fix)

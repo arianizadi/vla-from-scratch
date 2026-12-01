@@ -3108,6 +3108,8 @@ composited into each of rooms 04 to 07 (mean of the four):
 | procedural DINOv3, seed 42, checkpoint 3 | 0.0092 ± 0.0009 | 0.0225 ± 0.0025 | 0.0141 | 0.046 / 0.072 / 0.065 |
 | rooms DINOv3, seed 42, checkpoint 3 | 0.0136 ± 0.0013 | 0.0194 ± 0.0022 | 0.0106 | 0.054 / 0.131 / 0.050 |
 | mix DINOv3, seed 42, checkpoint 3 | 0.0099 ± 0.0010 | 0.0149 ± 0.0015 | 0.0110 | 0.044 / 0.064 / 0.050 |
+| **rooms DINOv3, seed 42, final** | 0.0119 ± 0.0013 | 0.0158 ± 0.0014 | **0.0078** | 0.048 / 0.093 / 0.039 |
+| **mix DINOv3, seed 42, final** | 0.0061 ± 0.0006 | **0.0145 ± 0.0014** | 0.0088 | 0.028 / 0.062 / 0.038 |
 
 The procedural policies' error on photographs is 4 to 5 times their error on the simulator's frames, and DINOv3's
 smaller than DINOv2's (0.0215 against 0.0317) though DINOv2 scores higher in closed loop. At checkpoint 3 of 10 (one
@@ -3116,7 +3118,11 @@ seed, matched progress), the mix arm's error on the FLUX repaints is 34% below t
 (0.0099 against 0.0092); the rooms arm, with no plain copy, is better on the rooms and worse on the simulator's
 frames. Only 9 of the 40 pairs have all four FLUX images accepted (the front camera's 49% compounds), so these are on
 all 40; on the 9, the final procedural DINOv3 scores 0.0167 on the repaints and 0.0044 on the simulator. Single seed,
-early checkpoints: the closed-loop cards and the final checkpoints decide.
+early checkpoints: the closed-loop cards and the final checkpoints decide. **At the final checkpoints** (seed 42,
+the same 40 pairs) the mix arm's error on the FLUX repaints is 33% below the procedural arm's (0.0145 against 0.0215)
+and on the held-out rooms 32% below (0.0088 against 0.0130), at 15% more on the simulator's frames (0.0061 against
+0.0053, within two standard errors); the rooms arm is 27% and 40% below on those, and twice the procedural arm's error
+on the simulator's frames (0.0119), which it never trained on plain.
 
 **Next: generated rooms on the 4D-position recipe (planned, to launch when the seed-42 rooms and mix results are
 in).** Depth-lifted image tokens with 4D rotary positions are now the default recipe (test 2:
