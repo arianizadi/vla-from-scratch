@@ -140,9 +140,13 @@ class Policy:
         see=None,
         points=None,
         samples=1,
+        committed=None,
     ):
         """images: {"<camera>_t<idx>": jpeg bytes}; state: [past+1, D]; prev_action: [D] last executed command;
         points: {"<camera>_t<idx>": the image's depth-lifted patches} for a policy with 4D positions.
+        committed: [k, D] the commands the robot will execute from t on while this chunk is computed (asynchronous
+        execution); given to the policy as the chunk's first k actions, kept as they are (real-time chunking, a policy
+        trained with model.rtc_max_delay). The chunk returned starts with them.
 
         noise_seed: seed of the noise the sampler starts from. None draws fresh noise for every chunk.
         Sending the same seed with every query of an episode starts every chunk from the same noise, so
@@ -163,6 +167,9 @@ class Policy:
         prev_action = np.asarray(prev_action, dtype=np.float32)
         action_seq = np.zeros((self.total, prev_action.shape[-1]), dtype=np.float32)
         action_seq[: self.past] = prev_action
+        n_committed = 0 if committed is None else min(len(committed), self.total - self.past - 1)
+        if n_committed:
+            action_seq[self.past : self.past + n_committed] = np.asarray(committed, dtype=np.float32)[:n_committed]
         state_seq = np.concatenate([state, np.repeat(state[-1:], self.total - len(state), axis=0)])
         lowdim = {self.action_field: action_seq, self.state_field: state_seq}
         if self.point_fields:  # points_<camera>: one row per image index, as the shards hold them
@@ -190,7 +197,7 @@ class Policy:
         if k > 1:  # several chunks drawn from fresh noise for the same input (the first is the one executed)
             inputs = {name: v.repeat(k, *([1] * (v.ndim - 1))) for name, v in inputs.items()}
         past_mask = torch.zeros(k, self.total, dtype=torch.bool, device=self.device)
-        past_mask[:, : self.past] = True
+        past_mask[:, : self.past + n_committed] = True
         with self.autocast():
             out = self.model.generate_actions(**inputs, past_mask=past_mask, num_inference_steps=num_flow_steps)
         out = out.float().cpu()
@@ -269,6 +276,7 @@ def main():
                         msg.get("see"),
                         msg.get("points"),
                         msg.get("samples", 1),
+                        msg.get("committed"),
                     )
                     if policy.device.type == "cuda":
                         torch.cuda.synchronize()

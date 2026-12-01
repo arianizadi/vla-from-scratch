@@ -295,6 +295,25 @@ def pair_batch(inputs, num_timesteps, suffix="_cf"):
     return out
 
 
+def committed_prefix(inputs, max_delay, prob=1.0, generator=None):
+    """Training-time real-time chunking (arXiv 2512.05964): per sample, with probability `prob`, the first d future
+    actions (d uniform in 0..max_delay) become a committed prefix: moved from future_mask to past_mask, so the
+    diffusion policy keeps them clean in its input and the loss (masked by future_mask) leaves them out. Served, the
+    prefix is what the robot executes while the chunk is being computed (policy_server.py `committed`)."""
+    future = inputs["future_mask"].bool()
+    B, T = future.shape
+    dev = future.device
+    d = torch.randint(0, max_delay + 1, (B,), device=dev, generator=generator)
+    if prob < 1:
+        d = torch.where(torch.rand(B, device=dev, generator=generator) < prob, d, torch.zeros_like(d))
+    rank = future.long().cumsum(dim=1)  # 1 at the first future step, 2 at the next, ...
+    prefix = future & (rank <= d[:, None]) & (rank < future.sum(dim=1, keepdim=True))  # at least one step stays
+    out = dict(inputs)
+    out["future_mask"] = (future & ~prefix).to(inputs["future_mask"].dtype)
+    out["past_mask"] = (inputs["past_mask"].bool() | prefix).to(inputs["past_mask"].dtype)
+    return out
+
+
 @register_batch_handler("diffusion_policy")
 class DiffusionPolicyBatchHandler(BatchHandler):
     """Handles batch preparation for diffusion policy models."""
@@ -309,6 +328,8 @@ class DiffusionPolicyBatchHandler(BatchHandler):
         inputs = self.prepare_inputs(batch, device, cfg)
         if "actions_cf" in inputs:  # a batch of counterfactual pairs (data.pair_suffix)
             inputs = pair_batch(inputs, cfg.model.noise_scheduler.num_timesteps)
+        if getattr(cfg.model, "rtc_max_delay", 0):  # training-time real-time chunking
+            inputs = committed_prefix(inputs, cfg.model.rtc_max_delay, getattr(cfg.model, "rtc_prob", 1.0))
         targets = inputs["noise"] - inputs["actions"]
         return inputs, targets, None
 

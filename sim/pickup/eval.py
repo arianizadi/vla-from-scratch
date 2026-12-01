@@ -142,6 +142,35 @@ class FrameHistory:
         return self.frames[max(0, len(self.frames) - 1 + k)]
 
 
+def command_smoothness(executed, seams) -> dict | None:
+    """How smoothly the arm was commanded (joints, radians per control step): the mean size of the commands' second
+    difference (jerkiness), and the mean jump from one command to the next at the steps where a new chunk took over
+    against elsewhere (a seam between chunks)."""
+    if len(executed) < 3:
+        return None
+    a = np.asarray(executed)[:, :-1]  # the arm's joints, not the gripper
+    step = np.linalg.norm(np.diff(a, axis=0), axis=1)  # step[i]: from command i to command i + 1
+    accel = np.linalg.norm(np.diff(a, n=2, axis=0), axis=1)
+    at = sorted({s - 1 for s in seams if 1 <= s < len(a)})
+    other = np.setdiff1d(np.arange(len(step)), at)
+    return dict(
+        second_difference=float(accel.mean()),
+        seam_jump=float(step[at].mean()) if at else None,
+        other_jump=float(step[other].mean()) if len(other) else None,
+    )
+
+
+def smoothness_summary(episodes) -> dict | None:
+    rows = [e["smoothness"] for e in episodes if e.get("smoothness")]
+    if not rows:
+        return None
+    out = {}
+    for k in ("second_difference", "seam_jump", "other_jump"):
+        values = [r[k] for r in rows if r[k] is not None]
+        out[k] = float(np.mean(values)) if values else None
+    return out
+
+
 def infer_request(
     prev_obs,
     obs,
@@ -456,6 +485,22 @@ def main():
     ap.add_argument("--port", type=int, default=6200)
     ap.add_argument("--exec_horizon", type=int, default=8, help="actions executed per predicted chunk")
     ap.add_argument("--flow_steps", type=int, default=10)
+    ap.add_argument(
+        "--latency_steps",
+        type=int,
+        default=0,
+        help="asynchronous execution with this inference delay, in control steps (20 per second): a chunk is asked "
+        "for when that many commands are left, from the observation then; they are executed while it is computed, and "
+        "the chunk is used from that many steps on (0: the arm waits for every chunk, as before)",
+    )
+    ap.add_argument(
+        "--async_mode",
+        choices=["naive", "rtc"],
+        default="naive",
+        help="with --latency_steps: naive (the chunk's first steps are dropped) or rtc (the commands executed "
+        "meanwhile are sent as the chunk's committed prefix: real-time chunking, a policy trained with "
+        "model.rtc_max_delay)",
+    )
     ap.add_argument(
         "--noise",
         choices=["fresh", "episode"],
@@ -932,6 +977,7 @@ def main():
     goal_of = reasoning.aimed_subgoal if args.aim else reasoning.subgoal
 
     episodes, latencies = [], []
+    L_async = args.latency_steps  # asynchronous execution (--latency_steps)
     per_target = defaultdict(lambda: [0, 0])
     t_start = time.time()
     for ep in range(args.episodes):
@@ -944,6 +990,8 @@ def main():
         elif starter is not None:
             obs, start_yaw = random_start(env, starter, seed)
         history, queue, frames, trace = FrameHistory(obs, offsets), [], [], []
+        executed, seams = [], []  # the commands executed, and the steps where a new chunk's commands begin
+        policy_queue, committed = False, []  # the queue holds the policy's commands; those committed to a request
         swapped_from = None  # --swap_target: the shoots the situation meant, before the swap
         if args.swap_target:
             assert len(env.targets) == 1, f"--swap_target needs a situation that means one shoot, not {env.targets}"
@@ -1050,7 +1098,7 @@ def main():
                 recovery = None if recovery.done else recovery
             elif looking is not None:  # v3: the look's move, while the slow level looks at every control step
                 queue = [looking.act()]
-            elif not queue:
+            elif not queue or (L_async and len(queue) <= L_async and policy_queue):
                 prev_action = env.last_action
                 if first_query and args.first_prev_action == "expert":
                     prev_action = pilot.act()
@@ -1067,7 +1115,10 @@ def main():
                     note_now = NOTE_SAME if correct == held else correct
                 if slow is not None:  # v2: the slow level's sub-goal, from the look just taken
                     instruction = decision.instruction
-                conn.send(
+                if L_async:  # the commands that will run while this chunk is computed (held still at the start)
+                    hold = queue[-1] if queue else env.last_action
+                    committed = (list(queue) + [np.array(hold, copy=True)] * L_async)[:L_async]
+                request = (
                     infer_request(
                         history.at(-1),
                         obs,
@@ -1082,9 +1133,19 @@ def main():
                         see=see if rta and note_now is None else None,
                     )
                 )
+                if L_async and args.async_mode == "rtc":
+                    request["committed"] = [np.asarray(a, dtype=np.float32).tolist() for a in committed]
+                conn.send(request)
                 reply = conn.recv()
                 latencies.append(reply["latency_s"])
-                queue = list(reply["actions"][: args.exec_horizon])
+                if L_async:  # the committed commands run while the chunk is computed; the chunk takes over after them
+                    chunk = list(reply["actions"])
+                    queue = committed + chunk[L_async : L_async + min(args.exec_horizon, len(chunk) - L_async)]
+                    seams.append(env.steps + L_async)
+                else:
+                    queue = list(reply["actions"][: args.exec_horizon])
+                    seams.append(env.steps)
+                policy_queue = True
                 if rta:
                     if reply["note_now"] != NOTE_SAME and args.notes != "reasoner":  # a reasoner's are recorded above
                         written.append([env.steps, reply["note_now"]])
@@ -1094,6 +1155,7 @@ def main():
             if ep < args.videos:
                 frames.append(np.concatenate([obs["front"], obs["wrist"]], axis=1))
             action = queue.pop(0)
+            executed.append(np.asarray(action, dtype=np.float64))
             if v3 and expert is None:  # rule f: every command to the jaws, whoever gives it
                 action = slow.check_cut(action, obs["state"])
             if ep < args.traces:
@@ -1139,6 +1201,7 @@ def main():
                 instruction=env.instruction,
                 **({"swapped_with": env.swapped_with} if getattr(env, "swapped_with", None) else {}),
                 success=solved,
+                smoothness=command_smoothness(executed, seams),
                 **(dict(rule_success=rule_success) if v3 else {}),
                 steps=env.steps,
                 wrong_object=wrong_object,
@@ -1300,6 +1363,9 @@ def main():
         if latencies
         else None,
         exec_horizon=args.exec_horizon,
+        latency_steps=args.latency_steps,
+        async_mode=args.async_mode if args.latency_steps else None,
+        smoothness=smoothness_summary(episodes),
         flow_steps=args.flow_steps,
         noise=args.noise,
         random_start=args.random_start,

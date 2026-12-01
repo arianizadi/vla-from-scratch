@@ -340,6 +340,12 @@ class DiffusionPolicyParams(ModelParams):
     geometry_path: str | None = field(default=None)
     geometry_joints: int = field(default=6)
     depth_hole_fraction: float = field(default=0.0)
+    # Training-time real-time chunking (arXiv 2512.05964): with probability rtc_prob a sample's first d future actions,
+    # d drawn uniformly in 0..rtc_max_delay, are given clean as a committed prefix (past_mask) and left out of the loss,
+    # as a chunk computed while the robot still executes the last one is conditioned on what it will have executed
+    # (policy_server.py `committed`). 0: off.
+    rtc_max_delay: int = field(default=0)
+    rtc_prob: float = field(default=1.0)
 
     # Shared attributes. Overwritten in init_shared_attributes.
     action_dim: int = field(default=None)
