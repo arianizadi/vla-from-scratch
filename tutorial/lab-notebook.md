@@ -3172,6 +3172,14 @@ stay the simulator's (the lock keeps the geometry within 1.5 px). Rooms and path
 considered: klein instead of Qwen for the rooms' seed images (one image a room), and FlashWorld (CC BY-NC-SA, image to 3D
 Gaussians in seconds) for faster rooms. HunyuanWorld stays out: its licence forbids training on its outputs.
 
+*Klein's role and which tests decide (2026-12-01).* Showcase films use the klein look. In training klein is a
+candidate: the mix + klein subset arm on 4D RoPE is kept only if it beats mix + rooms. Decisive tests: closed loop in
+held-out path-traced lighting and materials, and closed loop in held-out generated rooms; secondary: open loop on
+repaints from a generator the run never trained on (a run trained on klein is tested on another generator's repaints,
+never klein's); final: the real bench and arm. A small study then ranks the finished policies under every signal and
+measures how well the signals agree (Spearman), with several generators as repaint test sets, to learn which cheap test
+tracks the closed-loop ones.
+
 *Validation for the old-recipe runs still to start* (seed 44 of each arm): the eval tree takes main's validation loss
 (`PICKUP_VAL_DATASETS`, the loss after each checkpoint with fixed noise); `photo_phase_b.sh train` passes the val100
 pick-camera sets (procedural), their room copies drawn once each (rooms), or both (mix), when their shards exist.
