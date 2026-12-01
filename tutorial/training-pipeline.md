@@ -35,13 +35,40 @@ rendered images; nothing here has touched a real camera.
 | [REACH3D] | [Full 3D reach: no turntable, heights, pitched shoots](lab-notebook.md#full-3d-reach-no-turntable-heights-pitched-shoots) |
 | [AR4] | [Moving to the AR4](lab-notebook.md#moving-to-the-ar4) |
 | [AR4-PICK] | [The AR4 pick phase, closed](lab-notebook.md#the-ar4-pick-phase-closed) |
+| [3D] | [The 3D-features default](lab-notebook.md#the-3d-features-default) |
 | [OPS] | [Throughput](lab-notebook.md#throughput), [Operations](lab-notebook.md#operations) (including the pipeline timings and disk), [Bugs](lab-notebook.md#bugs-found-and-fixed) |
 
 ## 1. What to train today
 
 Two systems, depending on whether the task needs reasoning about the scene.
 
-**A single policy that holds when the scene looks different.** The 1 s memory policy (a flow-matching action
+**The default policy from 2026-12-01: 3D features.** The 1 s memory policy on frozen DINOv2 at 224 pixels, every patch
+token placed at the 3D point its patch sees (in the robot's base frame, from the depth and the cameras' calibration)
+and the action transformer's attention rotated by (x, y, z, t), 4D RoPE; trained with holes in the depth over about a
+sixth of each image, as real depth has them (section 3.1a) [3D]. On the AR4's `pick_target` (pick camera, paired
+looks, DART 0.6, 5M samples; report card of the final averaged weights, 100 episodes per cell):
+
+| Policy, seed | plain | camera held out | bench held out | lighting held out | depth holes | median grip error |
+|---|---|---|---|---|---|---|
+| **3D features**, 42 | 94 | 93 | 91 | 89 | 93 | 4.0 mm |
+| **3D features**, 43 | 89 | 88 | 92 | 86 | 92 | 3.8 mm |
+| **3D features**, 44 | 91 | 91 | 93 | 89 | 91 | 4.2 mm |
+| images only (the recipe below), 42 | 74 | 44 | 62 | 47 | | 9.5 mm |
+| images only, 43 | 64 | 36 | 59 | 40 | | 10.2 mm |
+| images only, 44 (the matched baseline) | pending | | | | | |
+
+The 3D-features runs hold at about 90/100 where the images-only runs fall to 36 to 62 on the held-out camera and bench,
+and grip within about 4 mm, the scripted expert's own level. Caveats, measured or not: the matched images-only seed 44
+is still running; the depth here is the simulator's, perfect apart from the trained holes, so the gap to the real
+OAK-D's depth (noise, missing returns at edges, the wrist camera's near range) is untested, and the "holes" cell is our
+only proxy for it; and the data these runs were trained on drew the wrist camera's depth with MuJoCo's default near
+clip plane (5.4 cm), so at grips its points behind the near-clipped bench sat about 0.76 m too low: the default is
+built from now on with the 2 mm plane (section 8), so the first default runs on correct geometry are the ones that
+confirm these numbers. Config `sim/pickup/configs/dp_dinov2_lang_frames_1s_rope4d.yaml`; the data needs each patch's
+point (`sim/pickup/add_points.py`, preprocessed with `PICKUP_ALIGNED_KEYS`) and the arm's chain
+(`python -m sim.pickup.kinematics`); `pipeline.sh` does all of it by default.
+
+**The recipe before it: images only, a single policy that holds when the scene looks different.** The 1 s memory policy (a flow-matching action
 transformer) on a **frozen pretrained image encoder** (DINOv2-B with registers, or DINOv3-B/16, at 224 pixels),
 trained on the demonstrations **plus the same demonstrations re-rendered in other looks** (paired re-rendering:
 lighting, camera pose, bench), 20M samples. Report card on `prune`, final averaged weights, 100 layouts per cell, the
@@ -190,6 +217,22 @@ type `subgoal` (the sub-goal written by the expert's notes, "cut the middle shoo
   against their plain score [S8-rob].
 - **Distractors** fall on paired data (62 and 65 on two of three DINOv2 seeds) because the paired data lacked that look
   (a placement bug, fixed; not re-run) [S8-rob].
+
+### 3.1a The 3D-features policy (the default from 2026-12-01)
+
+The fast policy of 3.1 with two changes to where its tokens sit (`vla_foundry/models/rope4d.py`, after "An Empirical
+Study on What Matters for Viewpoint-Generalizable Policies in Visual Imitation Learning", arXiv 2609.32762). (1) Each
+frozen DINOv2 patch token keeps its features but is placed at the 3D point its patch sees, in the robot's base frame:
+the patch's centre pixel lifted with the rendered depth and the camera's pose and field of view (`sim/pickup/depth.py`;
+on the real arm, the OAK-D's depth and calibration). (2) The proprioception and action tokens sit at the gripper's
+place, from forward kinematics of the joint state and of the noised action chunk (the arm's chain exported by
+`sim/pickup/kinematics.py`, 0.0001 mm from MuJoCo), and every token carries its time; the action transformer's
+attention is rotated by (x, y, z, t) instead of the sequence order. Training cuts holes in the depth over about a sixth
+of each image (`depth_hole_fraction: 0.1667`), as real depth has them; a patch without depth keeps its features and
+loses its place. Why it holds: a moved camera or another bench changes how the scene looks but not where things are,
+and the positions carry the where. Data: `add_points.py` replays each re-rendered demonstration (from its recorded
+commands with `--from_actions`, or by running the collection again) and adds `points_front` and `points_wrist` per
+frame; preprocessing keeps them at the image indices. Evidence and caveats: section 1 [3D].
 
 ### 3.2 Architecture v2: eyes, a scene memory, a written program
 

@@ -3461,6 +3461,36 @@ cameras against 44/100 for this recipe (sota tests, not yet in this notebook's t
 Film: `vla-ar4-10-pick-close-camera-vs-far.mp4` (the pick-camera DINOv2 DART seed 42 run above the far-camera one,
 final weights, the first five test layouts in order, failures included).
 
+### The 3D-features default
+
+2026-12-01. On the user's decision ("make the 3d features the new default recipe") the default policy is the
+depth-lifted 4D-RoPE one the sota tests brought in (`dp_dinov2_lang_frames_1s_rope4d`: frozen DINOv2 patch tokens
+placed at the 3D points their patches see, proprioception and actions at the gripper's place by forward kinematics,
+attention rotated by (x, y, z, t), holes in a sixth of each depth image in training; training-pipeline.md 3.1a).
+
+**The evidence (AR4 `pick_target`, pick camera, paired looks, DART 0.6, 5M samples; report card of the final averaged
+weights, 100 episodes per cell; the sota agent's runs).** 3D features, seeds 42/43/44: plain 94/89/91, camera held out
+93/88/91, bench held out 91/92/93, lighting held out 89/86/89, depth holes 93/92/91, median grip error 4.0/3.8/4.2 mm
+(the scripted expert's level). Images only (the recipe before), seeds 42/43: plain 74/64, camera held out 44/36, bench
+held out 62/59, lighting held out 47/40, grip error 9.5/10.2 mm. **The matched images-only seed 44 is still pending.**
+
+**What is not tested.** The simulator's depth is perfect apart from the trained holes; the real OAK-D's depth (noise,
+missing returns at edges and on dark or shiny surfaces, the wrist camera inside its minimum range at grips) is not, and
+the "holes" cell is our only proxy for it. And the data those runs were trained on drew the wrist camera's depth with
+MuJoCo's default near clip plane (5.4 cm): at grips the near-clipped bench let the depth see the floor, so those
+patches' points sit about 0.76 m too low, exactly at the grip. The policy reached 90/100 despite it; the default is
+built on correct geometry from now on: every new data set and its points come from code with the 2 mm plane, and the
+pick and prune sets are drawn again with it (their recorded commands replayed, only the rendering changes).
+
+**The switch.** `pipeline.sh` defaults to it (a points stage after the re-render, shards with the points at the image
+indices, the arm's chain exported per run, a holes cell on the report card). `add_points.py --from_actions` leaves out
+and counts a seed whose recorded episode does not replay, and numbers the rest again, as `rerender.py` does. The prune
+and prune_one sets are drawn again from a tagged copy of their data code with the 2 mm plane and the points tools
+(`data/ar4-prune-v2`, tag `data-ar4-prune-v2`); the broad-approach prune sets already have it (they were drawn with it).
+Prune: two old-recipe runs continue as the baseline (DINOv2 DART seed 42, and the run without DART data); the other
+five stop at their next checkpoint once the prune points data exists, and three 3D-features prune runs (DINOv2 as the
+sota runs, DART, seeds 42 to 44) take their slots; the broad-approach prune run starts on the 3D features directly.
+
 ## Throughput
 
 | Model | Machine A (RTX 4090) | Machine B (L40S) |
