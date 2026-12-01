@@ -83,6 +83,10 @@ STUCK_STEPS = 150  # the AR4: control steps a waypoint may take to reach before 
 # the joint difference (radians) past which the inverse kinematics restarts from the joints as they are
 LEAD_MAX = 0.03
 REJOIN_RAD = 0.15
+# DAgger labels: a hand within FOLLOW_CORRIDOR (metres) of the next waypoint's line, past its start, has left the
+# waypoint behind; a target lifted in the shut gripper within FOLLOW_HELD of the hand is held (ScriptedExpert._follow)
+FOLLOW_CORRIDOR = 0.03
+FOLLOW_HELD = 0.05
 TURN_TRIES = np.radians([30.0, -30.0, 60.0, -60.0])  # the AR4: plate turns tried for a way in to a shoot
 PRESS_TILT_AR4 = np.radians(10)  # the AR4's lean when it presses (see ScriptedExpert.__init__)
 PRESS_TILT = np.radians(15)  # the gripper leans this far from vertical, fingertips away from the robot, to press
@@ -331,8 +335,10 @@ class ScriptedExpert:
         step from where it is, not a set-point that ran on without it, and one that is off the line gets joint
         targets on it (the command is absolute). When the joints differ from the expert's last command by more than
         `rejoin` radians on any joint (another wrist configuration, a large detour), the inverse kinematics starts
-        from the joints as they are. The gripper command is the waypoint's."""
+        from the joints as they are. The gripper command is the waypoint's. The plan first moves on with a hand that
+        has left a waypoint behind (_follow)."""
         env = self.env
+        self._follow()
         lead_max = LEAD_MAX if lead_max is None else lead_max
         key = _WaypointKey(self.waypoints, self.wp)
         if key != getattr(self, "_label_key", None):  # a new waypoint: its line starts where the set-point is
@@ -351,6 +357,45 @@ class ScriptedExpert:
         if np.max(np.abs(q - self.q_cmd)) > rejoin:
             self.q_cmd = q.copy()
         return self.act()
+
+    def _follow(self):
+        """DAgger labels: move the plan on with a hand another controller has taken past a waypoint. act() leaves a
+        waypoint only once the hand has come within 12 mm of it, which the expert's own hand always does; a policy
+        that cuts the corner from the approach straight down to the grasp never does, and the labels then went on
+        calling it back up to the approach with the gripper open through its whole grasp and lift (the first DAgger
+        sets: the policies trained on them picked 1 to 50 times in 100). Two rules. On a straight move followed by
+        another straight move with the same gripper command (the approach, then the way down), a hand past the
+        waypoint along the next move's line and within FOLLOW_CORRIDOR of that line is on the next move. A target
+        lifted off the table in the shut gripper, within FOLLOW_HELD of the hand, is held: the plan is at its lift."""
+        env = self.env
+        if env.plant_task or not self.waypoints:
+            return
+        hand = env.tcp_pos()
+        last = len(self.waypoints) - 1
+        held = (
+            not env.on_table(env.target)
+            and env.gripper_command() < 0.5
+            and np.linalg.norm(env.object_pos(env.target) - hand) < FOLLOW_HELD
+        )
+        if held:
+            if self.wp < last and self.waypoints[last][1] < 0.5 and self.waypoints[last][2] not in (0, JOINT_MOVE):
+                self.wp, self.dwell, self.des_pos = last, 0, hand.copy()
+            return
+        while self.wp < last:
+            target, grip, speed, *_ = self.waypoints[self.wp]
+            nxt, ngrip, nspeed, *_ = self.waypoints[self.wp + 1]
+            if JOINT_MOVE in (speed, nspeed) or speed <= 0 or nspeed <= 0 or grip != ngrip:
+                return
+            target = np.asarray(target, dtype=float)
+            line = np.asarray(nxt, dtype=float) - target
+            length = float(np.linalg.norm(line))
+            if length < 1e-6:
+                return
+            u = line / length
+            along = float((hand - target) @ u)
+            if along <= 0 or np.linalg.norm(hand - target - u * along) > FOLLOW_CORRIDOR:
+                return
+            self.wp, self.dwell, self.des_pos = self.wp + 1, 0, target.copy()
 
     def _among_shoots(self):
         """Is the gripper among the shoots: near the main stem's axis, below the top of the flower (plus a margin)?"""

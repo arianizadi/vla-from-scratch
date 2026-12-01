@@ -104,3 +104,29 @@ def test_a_hand_pushed_off_the_line_is_labelled_back_toward_it():
     info = _run(env, expert, SEEDS[1], choose)
     assert info["success"]
     assert offsets[40] < offsets[0] or offsets[0] < 0.01  # pulled back toward the set-point's line
+
+
+def test_a_policy_that_cuts_the_corner_is_labelled_through_its_grasp_and_lift():
+    """Another controller (a second expert whose approach is 4 cm lower, so its hand never comes within 12 mm of the
+    labelling expert's approach point) picks the object: the labels must move on with it, down to the grasp and up
+    with the object shut in the gripper, and not keep calling it back up to the approach with the gripper open."""
+    from sim.pickup.expert import ScriptedExpert, random_start
+
+    env = _env()
+    labeller = ScriptedExpert(env, seed=0, reactive=True)
+    policy = ScriptedExpert(env, seed=0, reactive=True)
+    env.reset(seed=SEEDS[2])
+    _, yaw = random_start(env, labeller, SEEDS[2])
+    labeller.reset(yaw=yaw)
+    policy.reset(yaw=yaw)
+    approach, *rest = policy.waypoints[0]
+    policy.waypoints[0] = (np.asarray(approach) - [0.0, 0.0, 0.04], *rest)
+    done, info, grips = False, {}, []
+    while not done:
+        label = labeller.label()
+        held = not env.on_table(env.target) and env.gripper_command() < 0.5
+        if held:
+            grips.append(float(label[-1]))
+        _, done, info = env.step(policy.act())
+    assert info["success"]
+    assert len(grips) > 20 and np.mean(np.array(grips) < 0.5) > 0.9  # shut while it is held
