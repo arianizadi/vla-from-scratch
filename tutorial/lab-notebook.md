@@ -3487,6 +3487,12 @@ MuJoCo's default near clip plane (5.4 cm): at grips the near-clipped bench let t
 patches' points sit about 0.76 m too low, exactly at the grip. The policy reached 90/100 despite it; the default is
 built on correct geometry from now on: every new data set and its points come from code with the 2 mm plane, and the
 pick and prune sets are drawn again with it (their recorded commands replayed, only the rendering changes).
+The sota agent's answers (launches log, 2026-12-01 01:26 UTC): every card of the comparison (3D features 42 to 44, the
+images-only baselines) ran from the same code (2 mm near plane, arm reset), and both arms were trained on data drawn
+with the 5.4 cm plane, so the comparison is like for like; it does not show either arm on the plane it was trained on.
+The normalisation statistics come from the image-only sets (the points sets give the same numbers: the points are kept
+out of them), cards run with `--random_start --leaf_fix --park_reset`, and nothing else is served beyond the holes
+cell's `--depth_holes 0.17`; the default copies these.
 
 **The switch.** `pipeline.sh` defaults to it (a points stage after the re-render, shards with the points at the image
 indices, the arm's chain exported per run, a holes cell on the report card). `add_points.py --from_actions` leaves out
