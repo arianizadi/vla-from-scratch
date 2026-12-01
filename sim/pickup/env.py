@@ -690,7 +690,13 @@ def build_model(
             from . import avoid as avoid_drills
 
             avoid_drills.add_to_spec(spec)
-    return spec.compile()
+    model = spec.compile()
+    if ARM_KIND != "panda":
+        # the renderer's near clip plane at 2 mm (main: rig.NEAR_CLIP_M, b870bd6): MuJoCo's default is 1% of the model's
+        # extent (5.4 cm here) and with back faces culled the wrist camera drew the floor through the bench at every
+        # grip, in its images and in its depth. Rendering only: the physics, and so the replays, are unchanged.
+        model.vis.map.znear = 0.002 / model.stat.extent
+    return model
 
 
 class PickupEnv:
