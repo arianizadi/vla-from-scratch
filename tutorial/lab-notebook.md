@@ -3443,6 +3443,19 @@ rasterised-looks DINOv3 pick run at checkpoint 4 (not an arm of this experiment)
 1.34 s each with every frame drawn for the video, 0/3, closing a median 21 mm from the named object. Film for the
 user: `vla-ar4-05-pathtraced-closed-loop-test.mp4`.
 
+**Closed loop in held-out path-traced looks is a decisive test** (decided 2026-11-30 for the photoreal question, beside
+held-out generated rooms; open-loop scores on repainted frames are secondary). It is meant to score any policy: a
+fixed held-out set of 100 episodes (`pick_target`, test layouts from seed 1,000,000, each episode's look drawn from
+seed 30,000,000 + its seed among the held-out HDRIs and materials only), path tracing in the loop (`pt_eval.py`,
+32 spp), the final averaged weights. Policies with depth-lifted 4D positions will get their points from the same
+Cycles render (the depth pass below), not from MuJoCo. Scores for the photo study of which test signals agree:
+
+| Policy | Recipe | Trained on | Closed loop, held-out path-traced looks (of 100) |
+|---|---|---|---|
+| `pt_dinov3_pick500_raster_5m_seed43` | DINOv3, 1 s, DART | rasterised looks | pending (first card on 50) |
+| `pt_dinov3_pick500_raster_5m_seed44` | DINOv3, 1 s, DART | rasterised looks | pending (first card on 50) |
+| `pt_dinov3_pick500_{raster,pt,mixed}_5m_seed42` | DINOv3, 1 s, DART | raster / path-traced / mixed | pending |
+
 **Planned next: path tracing on the depth-lifted 4D-position recipe** (decided 2026-11-30; launched once the three
 arms above have their seed-42 results). Depth-lifted image tokens with 4D rotary positions (`rope4d`, from the sota
 work) are now the default recipe, so the three arms above measure path tracing on the old one. The follow-up asks the
