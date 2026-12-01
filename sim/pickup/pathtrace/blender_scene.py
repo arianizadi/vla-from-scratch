@@ -591,6 +591,50 @@ def ids_mode(sc):
         cam.data.dof.use_dof = False
 
 
+def film(sc, job, frames):
+    """A film job: each camera at its own resolution (the vertical field of view kept, so a wider frame shows more
+    of the scene at the sides), the frames left as EXR files in job["film"]["dir"]/<camera>/ for the film's own
+    camera pipeline; with "orbit", a camera circling the scene frozen at one frame, without motion blur."""
+    f = job["film"]
+    r = sc.scene.render
+    sc.scene.cycles.samples = f.get("samples", 64)
+    for c, cam in enumerate(sc.cameras):
+        name = str(sc.static["cameras"][c])
+        if name not in f["sizes"]:
+            continue
+        r.resolution_x, r.resolution_y = f["sizes"][name]
+        sc.scene.camera = cam
+        set_camera_optics(cam, job["look"]["optics"][name], sc.focus)
+        out = os.path.join(f["dir"], name)
+        os.makedirs(out, exist_ok=True)
+        sc.scene.frame_start, sc.scene.frame_end = frames[0] + 1, frames[-1] + 1
+        r.filepath = os.path.join(out, "f_####")
+        bpy.ops.render.render(animation=True)
+    if "orbit" in f:
+        o = f["orbit"]
+        r.resolution_x, r.resolution_y = o["size"]
+        r.use_motion_blur = False
+        sc.scene.frame_set(o["frame"] + 1)
+        cd = bpy.data.cameras.new("orbit")
+        cd.lens_unit, cd.sensor_fit = "FOV", "VERTICAL"
+        cd.angle_y = math.radians(o.get("fovy", 40))
+        cd.clip_start = 0.01
+        ob = bpy.data.objects.new("orbit", cd)
+        sc.scene.collection.objects.link(ob)
+        sc.scene.camera = ob
+        out = os.path.join(f["dir"], "orbit")
+        os.makedirs(out, exist_ok=True)
+        target = Vector(o["target"])
+        for i in range(o["n"]):
+            a = o["start"] + o["sweep"] * i / max(1, o["n"] - 1)
+            pos = target + Vector((o["radius"] * math.cos(a), o["radius"] * math.sin(a), o["height"]))
+            ob.location = pos
+            ob.rotation_mode = "QUATERNION"
+            ob.rotation_quaternion = (target - pos).to_track_quat("-Z", "Y")
+            r.filepath = os.path.join(out, f"f_{i:04d}.exr")
+            bpy.ops.render.render(write_still=True)
+
+
 def run(args):
     jobs = json.loads(open(args.jobs).read())
     meshes = dict(np.load(jobs["meshes"]))
@@ -619,6 +663,11 @@ def run(args):
         t_setup = time.time() - t0
         T = ep["pos"].shape[0]
         frames = job.get("frames") or list(range(T))
+        if "film" in job:
+            film(sc, job, frames)
+            open(job["out"], "w").write("done")
+            print(f"[blender] film job {k + 1}/{len(jobs['jobs'])} in {time.time() - t0:.0f}s", flush=True)
+            continue
         images = {}
         for c, cam in enumerate(sc.cameras):
             sc.scene.camera = cam
