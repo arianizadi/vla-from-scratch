@@ -7,7 +7,7 @@
 # from the start, about a sixth of each image (rope4d.depth_holes), as real depth has them.
 #
 # The default recipe since 2026-11-30 (lab notebook, "Three tests from the literature": 91 plain, 91 / 92 / 88 under the
-# held-out camera, bench and lighting against 69 / 40 / 61 / 44, grip error 4.0 mm against 9.9, three seeds each).
+# held-out camera, bench and lighting against 74 / 44 / 68 / 53, grip error 4.0 mm against 8.8, three seeds each).
 # Settings, all of them needed:
 #   - every image's 16 x 16 DINOv2 patch tokens kept (no pooling: 4 images x 256 tokens), as for the plain config;
 #   - data.point_fields points_front, points_wrist: the shards must hold them at the image indices, preprocessed with

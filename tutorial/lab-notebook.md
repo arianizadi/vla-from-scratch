@@ -3327,7 +3327,7 @@ skip-and-count and `--resume`, neither of which changes a drawn copy) is `4eb73d
 `info.json` names the commit (`rerender.code_commit`); `rerender.py` records it from now on. The DART `prune` set left
 out 13 of 2000 episodes that did not replay (5974 episodes); the clean one none (6000).
 
-## Three tests from the literature (AR4 `pick_target`, in progress)
+## Three tests from the literature (AR4 `pick_target`)
 
 Three changes to the recipe of the AR4 pick runs (frozen DINOv2 at 224 px, 1 s memory, the pick camera, paired looks,
 DART demonstrations as 0.6 of the batches, normalisation scale floored at 0.05, 5M samples), each against the same
@@ -3364,6 +3364,75 @@ another checkout when a script is run by its path (preprocessing, training), so 
 own; Ray's start timed out under a machine load of 200 to 400 (its dashboard agent), fixed with
 `RAY_raylet_start_wait_time_s=600 RAY_agent_register_timeout_ms=600000` (up in 43 s); MuJoCo's EGL device query hung
 machine-wide for about 40 minutes (05:08 to 05:47 UTC), stalling every evaluator.
+
+### Results
+
+Report card of the final averaged weights, 100 episodes per cell from random starts, success per seed 42 / 43 / 44;
+grip error is the distance from the expert's grip point at the close (median / 90th percentile). Every card ran from
+the same evaluation code (2 mm near plane, arm reset) and every arm was trained on data drawn with the 5.4 cm plane
+(see "The 3D-features default"), so the arms are compared like for like. The baseline's seed 44 was run here with the
+port's command; it was moved to another GPU from its 10th checkpoint after its first GPU, near its memory limit beside
+two other trainers, slowed it to about 6 samples/s (resumed from checkpoint 9, about 150 samples/s).
+
+| Arm | Cell | 42 / 43 / 44 | Mean | Spread | Wrong object | Grip mm, median / p90 |
+|---|---|---|---|---|---|---|
+| baseline | plain | 74 / 64 / 83 | 73.7 | 19 | 0% | 8.8 / 28.7 |
+| 4D RoPE | plain | 94 / 89 / 91 | **91.3** | 5 | 0% | **4.0 / 11.5** |
+| ECT | plain | 35 / 54 / 72 | 53.7 | 37 | 4% | 13.7 / 32.8 |
+| baseline | camera held out | 44 / 36 / 52 | 44.0 | 16 | 1% | 20.3 / 39.3 |
+| 4D RoPE | camera held out | 93 / 88 / 91 | **90.7** | 5 | 0% | 3.9 / 12.4 |
+| baseline | bench held out | 62 / 59 / 84 | 68.3 | 25 | 0% | 9.4 / 28.9 |
+| 4D RoPE | bench held out | 91 / 92 / 93 | **92.0** | 2 | 0% | 3.9 / 9.9 |
+| baseline | lighting held out | 47 / 40 / 71 | 52.7 | 31 | 0% | 14.1 / 32.3 |
+| 4D RoPE | lighting held out | 89 / 86 / 89 | **88.0** | 3 | 0% | 4.2 / 14.8 |
+| 4D RoPE | depth holes at test (17%) | 93 / 92 / 91 | 92.0 | 2 | 0% | 3.8 / 11.7 |
+| baseline | swapped, training layouts | 81 / 52 / 79 | 70.7 | 29 | 1% | 9.1 / 26.7 |
+| ECT | swapped, training layouts | 36 / 45 / 78 | 53.0 | 42 | 4% | 16.1 / 38.6 |
+| baseline | swapped, new layouts | 72 / 62 / 83 | 72.3 | 21 | 0% | 8.9 / 26.4 |
+| ECT | swapped, new layouts | 31 / 56 / 77 | 54.7 | 46 | 4% | 14.3 / 35.2 |
+| baseline | novel phrasings | 46 / 31 / 35 | 37.3 | 15 | 10% | 17.4 / 53.6 |
+| ECT | novel phrasings | 24 / 49 / 48 | 40.3 | 25 | 7% | 16.6 / 39.6 |
+
+The scripted expert on the same cells: plain 94/100 (200 episodes; grip 4.1 / 7.4 mm), swapped new layouts 96/100.
+
+**Test 2, depth-lifted tokens with 4D RoPE: a clear win, adopted as the default.** Every seed beats every baseline
+seed in every cell; the held-out looks cost it 0 to 3 points where they cost the baseline 5 to 30, its seeds spread by 5
+points or less (the baseline's by 16 to 31), and its grip error is the expert's (4 mm median against 9). Holes in a
+sixth of the depth at test cost nothing. What it does not show: real depth (see the depth-noise test below), and each
+arm on the near plane it was trained with.
+
+**Test 3, equivariant counterfactual training: no gain in success.** ECT is below the baseline on average on plain
+(54 against 74) and on both swap cells (53 and 55 against 71 and 72), with a seed spread of 37 to 46 points (35 to 78
+on plain): the pairs batch (half of every batch counterparts) seems to make training less stable rather than
+better. On the eight phrasings never trained on it is level in success (40 against 37) and picks the wrong object less
+often (7% against 10% of episodes; with two baseline seeds it had looked like half, 7% against 14%). Its held-out
+looks were not carded. ECT on the 4D-RoPE recipe is running (below).
+
+**Test 1, DAgger: the first runs had wrong labels; collected again.** The ungated random-label arm at seed 42 scored
+1/100 on plain and 1/100 with the camera held out. Probes of the other arms' 9th checkpoints (30 plain episodes):
+DAgger on every frame 5/30, the disagreement gate 15/30, random labels 1/30 and 0/30 (checkpoints 9 and 5): so it was
+the DAgger data in general, not the random subset or the checkpoint. The normalisation statistics and the shards
+(instructions, windows, masks) matched the baseline's. The labels did not: the label minus the command executed, by
+time in the episode, showed the expert's gripper label staying open in 47% of all frames, through the policy's close
+and lift, and its arm label frozen at one pose for seconds while the policy moved on. The cause: the expert leaves a
+waypoint only once its hand comes within 12 mm of it, which its own hand always does; a policy that cuts the corner
+from the approach point straight down to the grasp never does, so every later frame was labelled "back up to the
+approach, gripper open" (ScriptedExpert.label). Fixed (ae14dd8, with a test that fails on the old code): the plan
+moves on with a hand that is past a waypoint along the next move's line (within 3 cm of it), and to the lift once the
+target is held. The same 1000 rollouts drawn again (same policy and seeds, 179,878 frames): in solved episodes the
+gripper label now disagrees with the policy's command in 8% of frames (the timing of a close), against 47% before; the
+remaining disagreement is in failed episodes, where it should be. The policy's spread about the labels
+(calibrate_noise) is 0.06 / 0.08 / 0.09 / 0.01 / 0.09 / 0.13 rad per joint, 3 to 6 times DART's 0.02; the gate keeps
+the frames where four samples disagree most (median 0.016 rad against 0.009 over all). The seven DAgger trainers on the
+wrong labels were stopped and their checkpoints and data deleted. Because the 4D-RoPE recipe is now the default,
+DAgger is tested again on it (below) rather than on the old recipe.
+
+**Training speed** (shared GPUs, mean over the run, samples/s): ECT 115 / 207 / 132, 4D RoPE 109 / 178 / 245, the
+baseline's seed 44 84 (then 6 on an overfull GPU, 150 after the move), the port's baselines 172 / 158; data time 0.07
+to 0.27 s per batch.
+
+**Follow-ups on the 4D-RoPE default** (against `sota_rope4d` 42 to 44; running): ECT on it (`sota_ectrope`), DAgger on
+it with the corrected labels (`sota_daggerrope`), and the two tests below (depth noise, real-time chunking).
 
 **Not pursued: LeanWAM** (arXiv 2611.31740, world-model distillation into the policy; their ablation credits it with
 +8.8 points on LIBERO-Plus). Estimated before building and skipped (2026-12-01): its stack is separate from ours
@@ -3590,8 +3659,9 @@ attention rotated by (x, y, z, t), holes in a sixth of each depth image in train
 **The evidence (AR4 `pick_target`, pick camera, paired looks, DART 0.6, 5M samples; report card of the final averaged
 weights, 100 episodes per cell; the sota agent's runs).** 3D features, seeds 42/43/44: plain 94/89/91, camera held out
 93/88/91, bench held out 91/92/93, lighting held out 89/86/89, depth holes 93/92/91, median grip error 4.0/3.8/4.2 mm
-(the scripted expert's level). Images only (the recipe before), seeds 42/43: plain 74/64, camera held out 44/36, bench
-held out 62/59, lighting held out 47/40, grip error 9.5/10.2 mm. **The matched images-only seed 44 is still pending.**
+(the scripted expert's level). Images only (the recipe before), seeds 42/43/44: plain 74/64/83, camera held out
+44/36/52, bench held out 62/59/84, lighting held out 47/40/71, median grip error 8.8 mm over the three (the full table:
+"Three tests from the literature", Results).
 
 **What is not tested.** The simulator's depth is perfect apart from the trained holes; the real OAK-D's depth (noise,
 missing returns at edges and on dark or shiny surfaces, the wrist camera inside its minimum range at grips) is not, and
