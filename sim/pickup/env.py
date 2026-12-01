@@ -1636,7 +1636,14 @@ class PickupEnv:
 
                 self._patch_points = PatchPoints(self.model, self.image_size)
             for cam in self.camera_names:
-                obs[f"points_{cam}"] = self._patch_points(self.data, cam).reshape(-1)
+                # a scenario that draws something the simulator does not (scenarios_room: a generated room) gives the
+                # depth of what it drew
+                depth = next(
+                    (s.points_depth[cam] for s in self.scenarios if s.applied and cam in getattr(s, "points_depth", {})),
+                    None,
+                )
+                points = self._patch_points(self.data, cam) if depth is None else self._patch_points.lift(self.data, cam, depth)
+                obs[f"points_{cam}"] = points.reshape(-1)
         return obs
 
     def close(self):

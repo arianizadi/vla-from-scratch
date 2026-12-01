@@ -328,6 +328,14 @@ def bench_pixels(sim, seg, depth, T, fovy):
     return col, ok & (seg == 1) & (np.abs(w[2]) < 0.004)
 
 
+def merged_depth(seg, depth, bg_depth):
+    """The depth of what a composite draws, for depth-lifted patches (depth.PatchPoints.lift): the simulator's on the
+    arm, gripper and objects and on the bench top (the bench texture lies on the simulator's bench plane), the
+    registered splat's elsewhere (inf, a hole, where the splat does not cover the pixel)."""
+    sim = np.isin(seg, FG) | (seg == 1)
+    return np.where(sim, depth, bg_depth).astype(np.float32)
+
+
 def composite_arrays(rgb, bare, seg, depth, bg, bg_depth, bench=None):
     """The simulator's arm, gripper and objects (`seg` in FG) over the room: on the simulator's bench top the bench
     texture where it has one (`bench`: bench_pixels' output), elsewhere the splat's image `bg`, the bench darkened by

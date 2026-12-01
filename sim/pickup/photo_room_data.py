@@ -30,18 +30,20 @@ FG = (2, 3, 4, 5, 6)
 
 
 def _job(args):
-    src, out, info, entries, copies, rooms_dir, room_names, size = args
+    src, out, info, entries, copies, rooms_dir, room_names, size, with_points = args
     import torch
 
     from .collect import CAMERAS, ActionNoise, _jpeg
     from .photo_inputs import Drawer, _classes, camera_T
-    from .photo_splat import bench_pixels, composite_arrays, render
+    from .depth import PatchPoints
+    from .photo_splat import bench_pixels, composite_arrays, merged_depth, render
     from .rerender import PLAIN, Replayer, recorded_columns
 
     rep = Replayer(info, size)
     look = rep.look_env(PLAIN)
     m = look.model
     drawer = Drawer(m, (size,))
+    lifter = PatchPoints(m, size) if with_points else None
     splats = {r: torch.load(Path(rooms_dir) / r / "splat_sim.pt") for r in room_names}
     sigma, quiet = float(info.get("action_noise") or 0.0), float(info.get("action_noise_quiet_cm") or 0.0) / 100
     tail = int(info.get("tail_steps", 0))
@@ -62,6 +64,7 @@ def _job(args):
         geom_class = _classes(m, look)
         hide = np.isin(geom_class, FG)
         images = {k: {c: [] for c in CAMERAS} for k in range(copies)}
+        points = {k: {c: [] for c in CAMERAS} for k in range(copies)}
         for frame in frames:
             rep.draw(look, frame)
             d = look.data
@@ -82,6 +85,8 @@ def _job(args):
                     bg, bg_depth = render(sim, T, fovy, size)
                     bench = bench_pixels(sim, seg, depth, T, fovy) if "bench_tex" in sim else None
                     images[k][c].append(_jpeg(composite_arrays(rgb, bare, seg, depth, bg, bg_depth, bench)))
+                    if lifter is not None:  # the patches' points from the depth of what the composite drew
+                        points[k][c].append(lifter.lift(d, c, merged_depth(seg, depth, bg_depth)).reshape(-1))
         for k in range(copies):
             room = room_names[(index + k) % len(room_names)]
             p = Path(out) / "tmp" / f"src{index:06d}_copy{k}.parquet"
@@ -89,6 +94,14 @@ def _job(args):
                 pa.table(
                     {
                         **{c: pa.array([{"bytes": b, "path": None} for b in images[k][c]]) for c in CAMERAS},
+                        **(
+                            {
+                                f"points_{c}": pa.array([p.tolist() for p in points[k][c]], type=pa.list_(pa.float32()))
+                                for c in CAMERAS
+                            }
+                            if lifter is not None
+                            else {}
+                        ),
                         **{n: table[n] for n in table.column_names},
                     }
                 ),
@@ -109,6 +122,7 @@ def main():
     ap.add_argument("--episodes", type=int, default=None)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--image_size", type=int, default=224)
+    ap.add_argument("--points", action="store_true", help="also each frame's depth-lifted patch points (depth.py)")
     args = ap.parse_args()
     from .collect import CAMERAS
     from .env import CONTROL_HZ
@@ -124,7 +138,7 @@ def main():
     t0 = time.time()
     n = args.workers * 4
     jobs = [
-        (str(src), str(out), info, entries[i::n], args.copies, args.rooms, args.room_names, args.image_size)
+        (str(src), str(out), info, entries[i::n], args.copies, args.rooms, args.room_names, args.image_size, args.points)
         for i in range(min(n, len(entries)))
     ]
     new = []
@@ -139,7 +153,8 @@ def main():
     tasks, episodes, index = {}, [], 0
     for ep_idx, r in enumerate(new):
         task_idx = tasks.setdefault(r["instruction"], len(tasks))
-        table = pq.read_table(r["path"], columns=[*CAMERAS, *recorded_columns(r["path"]).column_names])
+        extra = [f"points_{c}" for c in CAMERAS] if args.points else []
+        table = pq.read_table(r["path"], columns=[*CAMERAS, *extra, *recorded_columns(r["path"]).column_names])
         k = table.num_rows
         table = table.append_column("timestamp", pa.array(np.arange(k, dtype=np.float32) / CONTROL_HZ))
         table = table.append_column("frame_index", pa.array(np.arange(k, dtype=np.int64)))
@@ -160,6 +175,13 @@ def main():
     counts = {}
     for e in episodes:
         counts[e["look"]] = counts.get(e["look"], 0) + 1
+    if args.points:
+        from .depth import GRID
+
+        info["features"] = dict(
+            info.get("features", {}),
+            **{f"points_{c}": dict(dtype="float32", shape=[GRID * GRID * 4]) for c in CAMERAS},
+        )
     meta = dict(
         info,
         total_episodes=len(episodes),
