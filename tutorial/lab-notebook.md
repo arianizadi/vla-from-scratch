@@ -2891,7 +2891,7 @@ wide at 224) and 0.99 (wrist), tool 0.47 to 0.52. The check also records DINOv2 
 tool's patches, a CLIP photo-against-render score, and flicker on the clips.
 
 **Generators and licences.** Qwen-Image-Edit-2511 (Apache-2.0); FLUX.2-klein-9B (**FLUX Non-Commercial License**:
-research only, so it makes only the cross-generator evaluation set, never training data); SAM 2.1 (Apache-2.0); CLIP ViT-B/32 (MIT);
+research only; this project is open-source, non-commercial research, so since 2026-12-01 it may make training data too, and it made the cross-generator evaluation set); SAM 2.1 (Apache-2.0); CLIP ViT-B/32 (MIT);
 Cosmos3-Nano-Sim-Transfer (OpenMDW-1.1, commercial use allowed). Cosmos3-Nano-Sim-Transfer does not run in diffusers
 (its pipeline exists only in vLLM-Omni and SGLang servers, which need Docker here): it needs NVIDIA's cosmos-framework
 (installed in its own environment, not yet run). For the generated-room track: FlashWorld is CC BY-NC-SA, and every
@@ -3142,7 +3142,7 @@ real-looking rooms in the data carry over to real-looking scenes, at no cost on 
 arm fails everywhere** (2 of 50 in held-out rooms too): it closes 41 to 85 mm from the object (median) and on the wrong
 object in 6 to 12% of episodes, though its open-loop error on held-out pairs was moderate (0.0078 on held-out rooms):
 without the simulator's clean frames the policy does not learn to place the jaws to the few millimetres the pick needs.
-Whether it fails in its own training rooms too is being measured (room/train, 30 episodes). One seed: seeds 43 of
+In its own training rooms (room/train, rooms 00 to 03, 30 episodes) it fails too: **1 of 30** (the jaws close on the named object's nearest in 30%, median miss 147 mm), where the mix arm solves **21 of 30** (70%, against 46% in held-out rooms). So the rooms-only arm is limited by training on rooms alone, not by the rooms being new. One seed: seeds 43 of
 rooms and mix and 43 of procedural are training. Film: `vla-ar4-13-generated-rooms-phase-b-seed42.mp4` (the card,
 then three held-out-room layouts side by side, procedural | mix | rooms only).
 
@@ -3158,10 +3158,19 @@ alone); then three arms on the new one, same trajectories and frame counts, 5M s
 drawn with the 2 mm near clip plane (b870bd6; test 2's sets were drawn with the old 5.4 cm plane, so its seed-42 run is
 not reused as the baseline), seeds 42 to 44, the trainer's validation loss on held-out val100 episodes of each arm's
 own kind after every checkpoint. Rooms-only + 4D is dropped unless the rooms-only arm turns out to fail only in new
-rooms; in its own training rooms it fails too (below), so the rooms-only arm's problem is training on rooms alone, not
+rooms; in its own training rooms it fails too (1 of 30, above), so the rooms-only arm's problem is training on rooms alone, not
 the held-out rooms. The room copies are drawn again with points from `vfs-photo-replay2` (the pick sets' data code,
 f127cb9, with the 2 mm plane added to `build_model`): `photo_room_data.py --points`, 3 copies in rooms 00 to 03, plus
 the val100 sets once each.
+
+*Klein in training (added 2026-12-01).* The repaints' look (FLUX.2-klein, region-locked) is the one to train on as
+well: a third arm on top of 4D RoPE, **mix + klein**, against mix + rooms and 4D alone. Repainting every frame is out of
+reach (about 74k images at ~45 s); a 1 s window needs frame t and t - 20, so repaint on a stride-10 grid (both ends of
+every window then on it), front camera first, 300 to 500 episodes: 3,000 to 5,000 images, 38 to 63 GPU-hours, the
+geometry check on each and rejected frames dropped, training windows only where both frames are repainted; the points
+stay the simulator's (the lock keeps the geometry within 1.5 px). Rooms and path tracing stay as tracks. Also
+considered: klein instead of Qwen for the rooms' seed images (one image a room), and FlashWorld (CC BY-NC-SA, image to 3D
+Gaussians in seconds) for faster rooms. HunyuanWorld stays out: its licence forbids training on its outputs.
 
 *Validation for the old-recipe runs still to start* (seed 44 of each arm): the eval tree takes main's validation loss
 (`PICKUP_VAL_DATASETS`, the loss after each checkpoint with fixed noise); `photo_phase_b.sh train` passes the val100
