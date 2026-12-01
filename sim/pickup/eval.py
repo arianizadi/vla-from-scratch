@@ -465,6 +465,19 @@ def main():
     ap.add_argument("--max_steps", type=int, default=None, help="episode length limit (default: the task's own)")
     ap.add_argument("--videos", type=int, default=5, help="number of rollouts to save as mp4")
     ap.add_argument(
+        "--depth_noise",
+        type=float,
+        default=0.0,
+        help="a policy with 4D positions: a stereo camera's depth errors at this level (depth_noise.py; 1: the OAK-D "
+        "S2 as specified, 0: exact depth)",
+    )
+    ap.add_argument(
+        "--points_off",
+        nargs="*",
+        default=[],
+        help="a policy with 4D positions: these cameras' depth missing altogether (every patch without a place)",
+    )
+    ap.add_argument(
         "--traces",
         type=int,
         default=0,
@@ -848,6 +861,11 @@ def main():
     # How far back the policy's images reach (t-1 and t unless its config takes older frames).
     offsets = image_offsets(server_info.get("image_names", [])) if conn is not None else [-1, 0]
     env.points_enabled = bool(server_info.get("points"))  # a policy with 4D positions: depth-lifted patches too
+    if args.depth_noise > 0:
+        from .depth_noise import DepthNoise
+
+        env.depth_noise = DepthNoise(args.depth_noise)
+    env.points_off = tuple(args.points_off)
     rta = conn is not None and bool(server_info.get("reasons"))  # the served policy writes notes itself
     if args.reason_check:
         assert rta and env.reason, "--reason_check needs a server that writes notes and a reasoning task"

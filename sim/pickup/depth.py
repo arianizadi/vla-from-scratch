@@ -25,12 +25,15 @@ FAR = 3.0  # metres: depth beyond this (or none) is not valid
 class PatchPoints:
     """points(data, camera) -> [GRID * GRID, 4] float32 (x, y, z, valid) for one camera of a model."""
 
-    def __init__(self, model: mujoco.MjModel, size: int = 224, grid: int = GRID):
+    def __init__(self, model: mujoco.MjModel, size: int = 224, grid: int = GRID, noise=None):
         if size % grid:
             raise ValueError(f"{size}-pixel images do not split into {grid} x {grid} patches")
         self.model, self.size, self.grid = model, size, grid
         self.renderer = mujoco.Renderer(model, size, size)
         self.renderer.enable_depth_rendering()
+        # a stereo camera's errors (depth_noise.DepthNoise), applied to the depth before the lift; None: exact depth
+        self.noise = noise
+        self._seg, self._classes = None, None
         step = size // grid
         self.pixels = np.arange(grid) * step + step // 2  # the patch's centre pixel, in each direction
 
@@ -41,7 +44,25 @@ class PatchPoints:
 
     def depth(self, data: mujoco.MjData, camera: str) -> np.ndarray:
         self.renderer.update_scene(data, camera=camera)
-        return self.renderer.render().copy()
+        depth = self.renderer.render().copy()
+        if self.noise is not None and self.noise.level > 0:
+            depth = self.noise.apply(depth, self.classes(data, camera) if self.noise.cfg.holes else None)
+        return depth
+
+    def classes(self, data: mujoco.MjData, camera: str) -> np.ndarray:
+        """Each pixel's surface class for the depth noise's holes ('gripper', 'arm', 'table' or ''), from a
+        segmentation render."""
+        if self._seg is None:
+            from .depth_noise import geom_classes
+
+            self._seg = mujoco.Renderer(self.model, self.size, self.size)
+            self._seg.enable_segmentation_rendering()
+            lookup = geom_classes(self.model)
+            self._classes = np.array([lookup.get(g, "") for g in range(self.model.ngeom)] + [""], dtype=object)
+        self._seg.update_scene(data, camera=camera)
+        seg = self._seg.render()
+        ids = np.where((seg[..., 1] == int(mujoco.mjtObj.mjOBJ_GEOM)) & (seg[..., 0] >= 0), seg[..., 0], -1)
+        return self._classes[ids]
 
     def lift_pixels(self, data: mujoco.MjData, camera: str, depth: np.ndarray, rows, cols) -> np.ndarray:
         """World points [n, 4] (x, y, z, valid) that pixels (rows from the top, columns from the left) of a depth
@@ -53,6 +74,9 @@ class PatchPoints:
         u, v = cols + 0.5, rows + 0.5  # the pixels' centres in image coordinates
         local = np.stack([(u - c) / f * d, -(v - c) / f * d, -d], axis=-1)  # camera frame
         R, p = data.cam_xmat[cam].reshape(3, 3), data.cam_xpos[cam]
+        if self.noise is not None and self.noise.level > 0:  # the episode's calibration error (depth_noise)
+            dR, dp = self.noise.extrinsic(camera)
+            R, p = R @ dR, p + dp
         world = local @ R.T + p
         valid = (d > 0) & (d < FAR) & np.isfinite(d)
         out = np.zeros((len(d), 4), dtype=np.float32)
@@ -78,6 +102,8 @@ class PatchPoints:
 
     def close(self):
         self.renderer.close()
+        if self._seg is not None:
+            self._seg.close()
 
 
 def point_columns(cameras=("front", "wrist")) -> tuple[str, ...]:

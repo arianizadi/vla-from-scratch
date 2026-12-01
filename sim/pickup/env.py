@@ -854,6 +854,8 @@ class PickupEnv:
         look, as rerender.py does)."""
         rng = np.random.default_rng(seed)
         m, d = self.model, self.data
+        if getattr(self, "depth_noise", None) is not None:  # a new calibration error and noise stream per episode
+            self.depth_noise.reset(seed)
         mujoco.mj_resetData(m, d)
         if getattr(self, "_arm", None) is not None:
             self._arm.reset()  # its scratch data and caches (arm.Arm.reset): an episode must not depend on the last one
@@ -1635,6 +1637,8 @@ class PickupEnv:
                 from .depth import PatchPoints
 
                 self._patch_points = PatchPoints(self.model, self.image_size)
+            # a stereo camera's errors on the depth (depth_noise.DepthNoise, eval.py --depth_noise; reset per episode)
+            self._patch_points.noise = getattr(self, "depth_noise", None)
             for cam in self.camera_names:
                 # a scenario that draws something the simulator does not (scenarios_room: a generated room) gives the
                 # depth of what it drew
@@ -1643,6 +1647,8 @@ class PickupEnv:
                     None,
                 )
                 points = self._patch_points(self.data, cam) if depth is None else self._patch_points.lift(self.data, cam, depth)
+                if cam in getattr(self, "points_off", ()):  # eval.py --points_off: this camera's depth is missing
+                    points = np.zeros_like(points)
                 obs[f"points_{cam}"] = points.reshape(-1)
         return obs
 

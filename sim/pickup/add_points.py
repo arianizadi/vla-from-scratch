@@ -59,7 +59,7 @@ def _from_actions(replayer, info, paired, seeds, by_seed):
 
 
 def _job(args):
-    paired, out, info, worker, seeds, by_seed, from_actions = args
+    paired, out, info, worker, seeds, by_seed, from_actions, noise_range = args
     replayer = Replayer(info)
     lifters = {}
     if from_actions:
@@ -86,6 +86,12 @@ def _job(args):
             look.reset(seed=seed, scenario_seed=e.get("scenario_seed"))
             if spec not in lifters:
                 lifters[spec] = PatchPoints(look.model, look.image_size)
+            if noise_range is not None:  # --depth_noise: a stereo camera's errors at a level drawn per episode
+                from .depth_noise import DepthNoise
+
+                lo, hi = noise_range
+                level = float(np.random.default_rng([seed, e["episode_index"], 7]).uniform(lo, hi))
+                lifters[spec].noise = DepthNoise(level, seed=seed * 1000 + e["episode_index"])
             points = {c: [] for c in CAMERAS}
             for frame in frames:
                 replayer.draw(look, frame)
@@ -114,6 +120,15 @@ def main():
     )
     ap.add_argument("--collect_seed", type=int, default=None)
     ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument(
+        "--depth_noise",
+        type=float,
+        nargs=2,
+        default=None,
+        metavar=("LO", "HI"),
+        help="a stereo camera's depth errors (depth_noise.py) on the points, at a level drawn uniformly in LO..HI per "
+        "episode (training augmentation; 1: the OAK-D S2 as specified)",
+    )
     ap.add_argument("--check", type=int, default=0, help="only the first N chunks of seeds, written but not finished")
     args = ap.parse_args()
     paired, out = Path(args.paired), Path(args.out)
@@ -144,7 +159,8 @@ def main():
     (out / "data" / "chunk-000").mkdir(parents=True, exist_ok=True)
     (out / "meta").mkdir(exist_ok=True)
     t0, written, skipped = time.time(), [], []
-    jobs = [(str(paired), str(out), info, w, seeds, by_seed, args.from_actions) for w, seeds in chunks]
+    noise = tuple(args.depth_noise) if args.depth_noise else None
+    jobs = [(str(paired), str(out), info, w, seeds, by_seed, args.from_actions, noise) for w, seeds in chunks]
     if args.check:
         jobs = jobs[: args.check]
     with mp.get_context("spawn").Pool(args.workers) as pool:
@@ -184,7 +200,7 @@ def main():
     features = dict(info.get("features", {}))
     features.update({f"points_{c}": dict(dtype="float32", shape=[GRID * GRID * 4]) for c in CAMERAS})
     info.pop("_executed", None)
-    points = dict(source=paired.name, grid=GRID, cameras=list(CAMERAS), skipped=len(skipped))
+    points = dict(source=paired.name, grid=GRID, cameras=list(CAMERAS), skipped=len(skipped), depth_noise=noise)
     meta = dict(info, features=features, points=dict(points, layout="x, y, z (robot base frame, metres), valid"))
     (out / "meta" / "info.json").write_text(json.dumps(meta, indent=2))
     print(f"[add_points] wrote {len(written)} episodes with points to {out} ({time.time() - t0:.0f}s)")
